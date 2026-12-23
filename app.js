@@ -83,8 +83,13 @@
   };
   const LAB = { rim: [75, 26], ml: [32, 36], mc: [75, 66], mr: [118, 36], cl: [4.5, 15], wl: [19, 84], top: [75, 97], wr: [131, 84], cr: [145.5, 15] };
   const tally = list => { const z = {}; for (const s of list) { const t = z[areaOf(s.x, s.y)] ??= [0, 0]; t[1]++; t[0] += s.hit; } return z; };
+  /* Оценка зоны зависит от дистанции: 40% из-за дуги это хорошо, а из-под кольца плохо.
+     Границы: средне, хорошо, почти идеал. */
+  const GRADE = [['bad', 'Плохо'], ['mid', 'Средне'], ['good', 'Хорошо'], ['top', 'Почти идеал']], FEW = 3;
+  const LIMIT = { rim: [45, 60, 80], two: [33, 45, 65], three: [27, 37, 55] };
+  const grade = (k, [m, n]) => n < FEW ? 'few' : GRADE[LIMIT[k === 'rim' ? 'rim' : k[0] === 'm' ? 'two' : 'three'].filter(v => pct(m, n) >= v).length][0];
   const areasSvg = z => {
-    const f = k => `class="ar" style="fill-opacity:${z[k] ? (.05 + .6 * Math.min(1, z[k][0] / z[k][1] / .7)).toFixed(2) : 0}"`;
+    const f = k => `class="ar g-${z[k] ? grade(k, z[k]) : 'none'}"`;
     return `<defs><clipPath id="arc"><path d="M9 0V29.900A67.500 67.500 0 0 0 141 29.900V0z"/></clipPath>
       <mask id="out"><path fill="#fff" d="M0 0H150V112H0z"/><path d="M9 0V29.900A67.500 67.500 0 0 0 141 29.900V0z"/></mask>
       <mask id="inn"><path fill="#fff" d="M0 0H150V112H0z"/><circle cx="75" cy="15.750" r="20"/></mask></defs>
@@ -645,9 +650,84 @@
   };
 
   /* ---------- тема ---------- */
-  const paint = () => $('#theme').setAttribute('aria-label', document.documentElement.dataset.mode === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему');
-  $('#theme').onclick = () => { const h = document.documentElement; h.dataset.mode = h.dataset.mode === 'dark' ? 'light' : 'dark'; store('hoop.theme', h.dataset.mode); paint(); };
+  const mode = m => { document.documentElement.dataset.mode = m; store('hoop.theme', m); paint(); };
+  const paint = () => { const d = document.documentElement.dataset.mode; $$('#g-mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode2 === d)); label(); };
+  const label = () => $('#theme').setAttribute('aria-label', document.documentElement.dataset.mode === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему');
+  $('#theme').onclick = () => mode(document.documentElement.dataset.mode === 'dark' ? 'light' : 'dark');
+  $('#g-mode').onclick = e => { if (e.target.dataset.mode2) mode(e.target.dataset.mode2); };
   paint();
+
+  /* ---------- фон ----------
+     Выбор и свой файл живут в этом браузере: файл лежит в IndexedDB, на сервер не уходит. */
+  const SCENE = { grain: ['Зерно', 'dark'], arc: ['Дуга', 'dark'], ribbon: ['Ленты', 'dark'], waves: ['Волны', 'light'], dunes: ['Дюны', 'light'] };
+  let bg = { id: '', dim: 10, ...load('hoop.bg', {}) }, mine = null, mineUrl = '', stopThumbs = null;
+  const idb = (how, fn) => new Promise((ok, no) => {
+    const o = indexedDB.open('hoop', 1); o.onupgradeneeded = () => o.result.createObjectStore('f'); o.onerror = () => no(o.error);
+    o.onsuccess = () => { const d = o.result, t = d.transaction('f', how), r = fn(t.objectStore('f')); t.oncomplete = () => { d.close(); ok(r.result); }; t.onerror = t.onabort = () => { d.close(); no(t.error); }; };
+  });
+  const setMine = f => { mine = f; URL.revokeObjectURL(mineUrl); mineUrl = f ? URL.createObjectURL(f.blob) : ''; };
+  const media = f => Object.assign(document.createElement(f.video ? 'video' : 'img'), f.video ? { src: mineUrl, muted: true, loop: true, autoplay: !calm.matches, playsInline: true } : { src: mineUrl, alt: '' });
+  const applyBg = () => {
+    const box = $('#bg-own'), own = bg.id === 'own' && mine;
+    box.replaceChildren(); if (own) { const m = media(mine); m.classList.toggle('drift', !mine.video && !mine.gif); box.append(m); if (mine.video && !calm.matches) m.play().catch(() => {}); }
+    const ok = window.Bg?.set($('#bg-gl'), SCENE[bg.id] ? bg.id : ''), on = own || (SCENE[bg.id] && ok);
+    $('#bg').hidden = !on; $('#bg-gl').hidden = !SCENE[bg.id]; box.hidden = !own;
+    $('#bg-dim').style.opacity = bg.dim / 100; document.documentElement.toggleAttribute('data-bg', !!on);
+    return ok !== false;
+  };
+  const drawBgs = () => {
+    stopThumbs?.();
+    const T = [['', 'Обычный'], ...Object.entries(SCENE).map(([k, [n]]) => [k, n]), ['own', mine ? 'Свой' : 'Добавить свой']];
+    $('#g-bgs').innerHTML = T.map(([k, n]) => `<button data-bgid="${k}" aria-pressed="${bg.id === k}"><span class="th">${SCENE[k] ? `<canvas width="240" height="150" data-scene="${k}" data-dark="${SCENE[k][1] === 'dark' ? 1 : 0}"></canvas>` : k ? (mine ? '' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>') : ''}</span>${n}</button>`).join('');
+    if (mine) { const m = media(mine); if (mine.video) m.autoplay = false; $('[data-bgid=own] .th').append(m); }
+    $('#g-own').hidden = !mine; $('#g-dimw').hidden = !bg.id; $('#g-dim').value = bg.dim;
+    stopThumbs = window.Bg?.thumbs($$('#g-bgs canvas'));
+  };
+  const pickBg = (id, tone) => {
+    bg.id = id; store('hoop.bg', bg); if (tone) mode(tone);
+    if (!applyBg()) { bg.id = ''; store('hoop.bg', bg); applyBg(); $('#g-err').textContent = 'Этот браузер не умеет рисовать живые фоны. Можно поставить свой файл.'; }
+    $$('#g-bgs button').forEach(b => b.setAttribute('aria-pressed', b.dataset.bgid === bg.id)); $('#g-dimw').hidden = !bg.id;
+  };
+  $('#gear').onclick = () => { $('#g-err').textContent = ''; $('#gset').showModal(); drawBgs(); };
+  $('#gset').addEventListener('close', () => { stopThumbs?.(); stopThumbs = null; });
+  $('#gset').addEventListener('click', e => { if (e.target.id === 'gset' || e.target.id === 'g-no') $('#gset').close(); });
+  $('#g-bgs').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const id = b.dataset.bgid; $('#g-err').textContent = '';
+    if (id === 'own') return mine ? pickBg('own', mine.tone) : $('#g-file').click();
+    pickBg(id, SCENE[id]?.[1]);
+  };
+  $('#g-dim').oninput = e => { bg.dim = +e.target.value; $('#bg-dim').style.opacity = bg.dim / 100; store('hoop.bg', bg); };
+  $('#g-new').onclick = () => $('#g-file').click();
+  $('#g-del').onclick = () => { idb('readwrite', s => s.delete('bg')).catch(() => {}); setMine(null); if (bg.id === 'own') pickBg(''); drawBgs(); };
+  // светлая картинка или тёмная: от этого зависит, какую тему включить, чтобы текст читался
+  const toneOf = el => { const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(el, 0, 0, 24, 24); const d = x.getImageData(0, 0, 24, 24).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] * .21 + d[i + 1] * .72 + d[i + 2] * .07; return s / 576 > 128 ? 'light' : 'dark'; };
+  const readBg = async f => {
+    const url = URL.createObjectURL(f);
+    try {
+      if (f.type.startsWith('video/')) {
+        if (f.size > 60e6) throw { say: 'Видео тяжелее 60 МБ. Возьми покороче.' };
+        const v = Object.assign(document.createElement('video'), { muted: true, playsInline: true, preload: 'auto', src: url });
+        await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = no; setTimeout(no, 15000); v.load(); });
+        return { blob: f, video: true, tone: toneOf(v) };
+      }
+      const im = new Image(); im.src = url; await im.decode(); const tone = toneOf(im), gif = f.type === 'image/gif';
+      if (gif) { if (f.size > 40e6) throw { say: 'Гифка тяжелее 40 МБ. Возьми поменьше.' }; return { blob: f, gif, tone }; }
+      const k = Math.min(1, 2560 / Math.max(im.naturalWidth, im.naturalHeight)), c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(im.naturalWidth * k)), height: Math.max(1, Math.round(im.naturalHeight * k)) });
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height);
+      return { blob: await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(), 'image/webp', .9)), tone };
+    } finally { URL.revokeObjectURL(url); }
+  };
+  $('#g-file').onchange = async e => {
+    const f = e.target.files[0], er = $('#g-err'); e.target.value = ''; if (!f) return;
+    er.textContent = 'Обрабатываю…';
+    try {
+      const m = await readBg(f); let kept = true;
+      try { await idb('readwrite', s => s.put(m, 'bg')); } catch { kept = false; }
+      setMine(m); pickBg('own', m.tone); drawBgs(); er.textContent = kept ? '' : 'Фон включён, но браузер не дал его сохранить: после обновления страницы он пропадёт.';
+    } catch (x) { er.textContent = x?.say || 'Не получилось открыть файл. Подойдут фото, гифка или видео MP4.'; }
+  };
+  applyBg();
+  idb('readonly', s => s.get('bg')).then(m => { if (m?.blob && !mine) { setMine(m); if (bg.id === 'own') applyBg(); if ($('#gset').open) drawBgs(); } }).catch(() => {});
 
   /* ---------- профиль ---------- */
   const drawProfile = () => {
@@ -741,8 +821,9 @@
     if (!S.length) { el.innerHTML = `<div class="ghost sm" aria-hidden="true">${court(LINES)}</div>` + nothing('Карта пока пустая', 'Во время записи переключись с «Кнопки» на «Карта» и нажимай туда, откуда бросал.'); return; }
     const z = tally(S), pts = ui.map === 'dot', rest = L.reduce((a, s) => a + sumUp(s.ev).fga, 0) - S.length;
     el.innerHTML = `<div class="cw">${court(pts ? LINES + dots(S.slice(0, 500)) : areasSvg(z) + LINES + areaLabels(z), pts ? 'pts' : 'zn', 'Карта бросков, цифры по зонам в списке ниже')}</div>
-      <p class="key">${pts ? '<span><i class="ro"></i>Попал</span><span><i class="xx">×</i>Мимо</span>' : '<span><i class="ramp"></i>Темнее: выше процент</span>'}<span>${S.length} ${plural(S.length, 'бросок', 'броска', 'бросков')}</span></p>
-      <div class="zl">${Object.keys(AREAS).filter(k => z[k]).map((k, i) => `<div class="zone" style="--i:${i}"><span>${AREAS[k]}</span><u><i style="width:${pct(...z[k])}%"></i></u><b>${z[k].join('/')}, ${p0(pct(...z[k]))}</b></div>`).join('')}</div>
+      <p class="key">${pts ? '<span><i class="ro g-good"></i>Попал</span><span><i class="xx">×</i>Мимо</span>' : GRADE.map(([g, n]) => `<span><i class="g-${g}"></i>${n}</span>`).join('') + (Object.values(z).some(x => x[1] < FEW) ? `<span><i class="g-few"></i>Меньше ${FEW} бросков</span>` : '')}<span>${S.length} ${plural(S.length, 'бросок', 'броска', 'бросков')}</span></p>
+      <div class="zl">${Object.keys(AREAS).filter(k => z[k]).map((k, i) => `<div class="zone" style="--i:${i}"><span>${AREAS[k]}</span><u><i class="g-${grade(k, z[k])}" style="width:${pct(...z[k])}%"></i></u><b>${z[k].join('/')}, ${p0(pct(...z[k]))}</b></div>`).join('')}</div>
+      ${pts ? '' : '<p class="hint" style="text-align:left;margin-top:12px">Цвет учитывает дистанцию: 40% из-за дуги это хорошо, а из-под кольца плохо.</p>'}
       ${rest > 0 ? `<p class="hint" style="text-align:left;margin-top:12px">Ещё ${rest} ${plural(rest, 'бросок записан', 'броска записаны', 'бросков записаны')} кнопками, без места.</p>` : ''}`;
   };
 

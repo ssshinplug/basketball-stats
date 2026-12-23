@@ -9,11 +9,12 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23141414'/%3E%3Cpath d='M1 16h30M16 1v30M5 5q9 11 0 22M27 5q-9 11 0 22' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..800&family=Sofia+Sans+Extra+Condensed:wght@900&display=swap">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 <script>try { document.documentElement.dataset.mode = JSON.parse(localStorage.getItem("hoop.theme")) || "light"; } catch { document.documentElement.dataset.mode = "light"; }</script>
 </head>
 <body>
 <div class="app"><div class="window">
+  <div class="bgw" id="bg" aria-hidden="true" hidden><div class="bgs"><canvas id="bg-gl"></canvas><div id="bg-own"></div></div><i id="bg-dim"></i></div>
 
   <header class="top">
     <nav class="nav" aria-label="Разделы"><i></i>
@@ -73,6 +74,7 @@
     <footer class="foot"><span id="where"></span><button class="link" id="logout">Выйти</button><button class="link" id="csv">Скачать таблицу CSV</button><button class="link" id="copy">Скопировать резервную копию</button><button class="link" id="restore">Восстановить из копии</button>
       <textarea id="paste" hidden aria-label="Текст резервной копии" placeholder="Вставь сюда текст резервной копии"></textarea></footer>
   </main>
+  <button class="theme gear" id="gear" aria-label="Настройки: тема и фон"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 6h7M15 6h3M2 14h3M11 14h7"/><circle cx="12" cy="6" r="2.6"/><circle cx="8" cy="14" r="2.6"/></svg></button>
   <button class="theme" id="theme"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 1a9 9 0 1 0 0 18A9 9 0 0 0 10 1zm0 2.500v13a6.500 6.500 0 0 1 0-13z"/></svg></button>
 </div></div>
 <dialog class="edit" id="edit" aria-labelledby="e-t"><form novalidate>
@@ -84,6 +86,17 @@
   <div class="pair"><button type="button" class="btn line" id="e-no">Отмена</button><button class="btn dark">Сохранить</button></div>
   <p class="hint">Карточку видят все, кто открывает сайт.</p>
 </form></dialog>
+<dialog class="edit" id="gset" aria-labelledby="g-t"><div class="sform">
+  <h2 id="g-t">Настройки</h2>
+  <div class="seg" id="g-mode" role="group" aria-label="Тема"><button data-mode2="light">Светлая</button><button data-mode2="dark">Тёмная</button></div>
+  <div class="bgs-l" id="g-bgs" role="group" aria-label="Фон"></div>
+  <input type="file" id="g-file" accept="image/*,video/mp4,video/webm,video/quicktime" hidden>
+  <div class="fb" id="g-own" hidden><button class="btn line" id="g-new">Заменить свой фон</button><button class="btn line" id="g-del">Удалить свой фон</button></div>
+  <label class="field" id="g-dimw">Приглушить фон<input type="range" id="g-dim" min="0" max="85" step="5"></label>
+  <p class="err" id="g-err" role="alert"></p>
+  <button class="btn dark wide" id="g-no">Готово</button>
+  <p class="hint">Свой фон: фото, гифка или видео до 60 МБ. Он остаётся в этом браузере, другие его не видят.</p>
+</div></dialog>
 <dialog class="edit" id="ask" aria-labelledby="q-t" aria-describedby="q-p"><form method="dialog">
   <h2 id="q-t"></h2><p id="q-p"></p>
   <div class="pair"><button class="btn line" id="q-no" value="">Оставить</button><button class="btn dark" id="q-yes" value="yes">Удалить</button></div>
@@ -99,8 +112,9 @@
 <div class="toast" id="toast" role="status" hidden><span></span><button hidden></button></div>
 <script src="config.js?v=2"></script>
 <script src="supabase.js"></script>
-<script src="cloud.js?v=4"></script>
+<script src="cloud.js?v=5"></script>
 <script src="ball.js"></script>
-<script src="app.js?v=4"></script>
+<script src="bg.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
