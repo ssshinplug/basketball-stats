@@ -76,6 +76,8 @@
       db,
       signUp: async (login, first, last, password) => player(check(await sb.auth.signUp({ email: mail(login), password, options: { data: { first, last } } }))),
       signIn: async (login, password) => player(check(await sb.auth.signInWithPassword({ email: mail(login), password }))),
+      photo: async id => (await ask(sb.from('profiles').select('photo').eq('id', id)))[0]?.photo,
+      savePhoto: (id, photo) => write(sb.from('profiles').update({ photo }).eq('id', id)),
       signOut: () => sb.auth.signOut({ scope: 'local' }),
       // кто вошёл: id и логин из сохранённой сессии, работает и без сети
       current: async () => { const { data } = await sb.auth.getSession(); const u = data.session?.user; return u ? { id: u.id, login: u.email.split('@')[0], first: u.user_metadata.first, last: u.user_metadata.last } : null; },

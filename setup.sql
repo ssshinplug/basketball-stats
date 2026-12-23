@@ -6,6 +6,7 @@ create table public.profiles (
   first text not null check (char_length(first) between 1 and 24),
   last text not null check (char_length(last) between 1 and 24),
   row jsonb check (pg_column_size(row) < 8000),
+  photo text check (char_length(photo) < 400000 and photo ~ '^data:image/(webp|png);base64,[A-Za-z0-9+/=]+$'),
   updated_at timestamptz not null default now()
 );
 
@@ -30,7 +31,7 @@ create policy "own sessions" on public.sessions for all to authenticated
 
 revoke all on public.profiles, public.sessions from anon, authenticated;
 grant select on public.profiles to anon, authenticated;
-grant update (row, updated_at) on public.profiles to authenticated;
+grant update (row, photo, updated_at) on public.profiles to authenticated;
 grant select, insert, update, delete on public.sessions to authenticated;
 
 -- Профиль создаётся сам при регистрации

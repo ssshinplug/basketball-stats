@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <title>Баскетбольная стата</title>
-<meta name="claude:search" content="Личный трекер баскетбольной статистики на русском. Главная с быстрым запуском тренировки или матча и кнопками для бросков, карточка игрока Sultan Rizabekov #8, таблица лидеров с сортировкой, профиль с историей и прогрессом, регистрация, светлая и тёмная тема. Монохромный спортивный стиль, крупный узкий шрифт, вращающийся мяч. Basketball stat tracker, shot counter, player card.">
+<meta name="claude:search" content="Личный трекер баскетбольной статистики на русском. Главная с быстрым запуском тренировки или матча и кнопками для бросков, вкладка статистики с карточкой игрока, где можно поменять фото, номер, рост и вес, таблица лидеров с сортировкой, профиль с историей и прогрессом, регистрация, светлая и тёмная тема. Монохромный спортивный стиль, крупный узкий шрифт, вращающийся мяч. Basketball stat tracker, shot counter, player card.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="Считай броски, матчи и прогресс, соревнуйся в таблице лидеров.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23141414'/%3E%3Cpath d='M1 16h30M16 1v30M5 5q9 11 0 22M27 5q-9 11 0 22' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..800&family=Sofia+Sans+Extra+Condensed:wght@900&display=swap">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=3">
 <script>try { document.documentElement.dataset.mode = JSON.parse(localStorage.getItem("hoop.theme")) || "light"; } catch { document.documentElement.dataset.mode = "light"; }</script>
 </head>
 <body>
@@ -18,7 +18,7 @@
   <header class="top">
     <nav class="nav" aria-label="Разделы"><i></i>
       <button data-go="home"><svg class="ic" viewBox="0 0 16 16"><rect x="1" y="1" width="6" height="6" rx="2"/><rect x="9" y="1" width="6" height="6" rx="2"/><rect x="1" y="9" width="6" height="6" rx="2"/><rect x="9" y="9" width="6" height="6" rx="2"/></svg>Главная</button>
-      <button data-go="players"><svg class="ic" viewBox="0 0 16 16"><path d="M4 1h2c0 2 4 2 4 0h2v4l2 2v8H2V7l2-2z"/></svg>Игроки</button>
+      <button data-go="players"><svg class="ic" viewBox="0 0 16 16"><path d="M4 1h2c0 2 4 2 4 0h2v4l2 2v8H2V7l2-2z"/></svg>Статистика</button>
       <button data-go="leaders"><svg class="ic" viewBox="0 0 16 16"><path d="M4 1h8v2h3c0 3-1 5-3.600 5.300A4 4 0 0 1 9 10v2h3v3H4v-3h3v-2a4 4 0 0 1-2.400-1.700C2 8 1 6 1 3h3z"/></svg>Лидеры</button>
       <button data-go="profile"><svg class="ic" viewBox="0 0 16 16"><rect x="1" y="8" width="3.6" height="7" rx="1.4"/><rect x="6.2" y="4" width="3.6" height="11" rx="1.4"/><rect x="11.4" y="1" width="3.6" height="14" rx="1.4"/></svg>Профиль</button>
     </nav>
@@ -31,7 +31,7 @@
       <p class="eyebrow up" id="eyebrow">TRACK YOUR GAME</p>
       <h1 id="title"><span>COUNT</span><span>YOUR</span><span>STATS</span></h1>
       <div class="trail" id="trail" hidden></div>
-      <p class="no up" id="no" style="--i:4">#8</p>
+      <p class="no up" id="no" style="--i:4" hidden></p>
     </section>
     <section class="card up" id="card" aria-label="Запись сессии"></section>
   </main>
@@ -67,11 +67,20 @@
   </main>
   <button class="theme" id="theme"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 1a9 9 0 1 0 0 18A9 9 0 0 0 10 1zm0 2.500v13a6.500 6.500 0 0 1 0-13z"/></svg></button>
 </div></div>
+<dialog class="edit" id="edit" aria-labelledby="e-t"><form novalidate>
+  <h2 id="e-t">Твоя карточка</h2>
+  <div class="photo"><img id="e-pre" alt="Твоё фото" hidden><div><button type="button" class="btn line" id="e-pick">Выбрать фото</button><button type="button" class="link" id="e-del" hidden>Убрать фото</button><p>Лучше всего PNG без фона.</p></div></div>
+  <input type="file" id="e-file" accept="image/png,image/webp,image/*" hidden>
+  <div class="tri"><label class="field">Номер<input id="e-num" inputmode="numeric" maxlength="3" autocomplete="off" placeholder="8"></label><label class="field">Рост<input id="e-h" maxlength="10" autocomplete="off" placeholder="183 см"></label><label class="field">Вес<input id="e-w" maxlength="10" autocomplete="off" placeholder="61 кг"></label></div>
+  <p class="err" id="e-err" role="alert"></p>
+  <div class="pair"><button type="button" class="btn line" id="e-no">Отмена</button><button class="btn dark">Сохранить</button></div>
+  <p class="hint">Карточку видят все, кто открывает сайт.</p>
+</form></dialog>
 <div class="toast" id="toast" role="status" hidden><span></span><button hidden></button></div>
 <script src="config.js?v=2"></script>
 <script src="supabase.js"></script>
-<script src="cloud.js"></script>
+<script src="cloud.js?v=3"></script>
 <script src="ball.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

@@ -171,7 +171,8 @@
   const drawLive = first => {
     const title = $('#title'), trail = $('#trail');
     const live = me ? theLive() : null;
-    trail.hidden = !live; $('#no').hidden = !!live;
+    const num = me ? tidy(accts[me].card).num : '';
+    trail.hidden = !live; $('#no').hidden = !!live || !num; $('#no').textContent = '#' + num;
     $('#eyebrow').textContent = live ? (live.type === 'match' ? 'LIVE MATCH' : 'LIVE PRACTICE') : 'TRACK YOUR GAME';
     if (!live) { if (title.dataset.live) { title.dataset.live = ''; title.innerHTML = '<span>COUNT</span><span>YOUR</span><span>STATS</span>'; } return; }
     const t = sumUp(live.ev), m = live.type === 'match';
@@ -222,23 +223,29 @@
     live ? keep() : store(UI, ui);
   });
 
-  /* ---------- игроки: таблица ---------- */
-  const COLS = ['MPG', 'FG%', '3P%', 'FT%', 'PPG', 'RPG', 'APG', 'BPG'];
-  // Стартовые цифры с референса, пока нет ни одной своей записи
-  const START = [['37', '45.1', '39.5', '95.7', '25.5', '6.1', '5.4', '0.7'], ['34.4', '47.7', '43.6', '90.3', '23.1', '4.4', '6.8', '0.2']];
-  const average = (list, shots) => {
-    const g = list.filter(s => s.type === 'match'), n = g.length;
-    const t = sumUp(g.flatMap(s => s.ev)), s = sumUp(shots.flatMap(x => x.ev)), per = v => n ? v / n : null;
-    return [per(g.reduce((a, x) => a + (x.min || 0), 0)), pct(s.fgm, s.fga), pct(s.m3, s.a3), pct(s.ftm, s.fta), per(t.pts), per(t.reb), per(t.ast), per(t.blk)].map(f1);
+  /* ---------- статистика: карточка и таблица ----------
+     Считается только по матчам. Две группы колонок: на телефоне они встают друг под другом. */
+  const GROUPS = [[['pts', 'PTS'], ['reb', 'REB'], ['ast', 'AST'], ['stl', 'STL'], ['blk', 'BLK'], ['min', 'MIN']], [['fg', 'FG%'], ['p3', '3P%'], ['ft', 'FT%'], ['to', 'TO'], ['pf', 'PF']]];
+  const RATE = { fg: ['fgm', 'fga'], p3: ['m3', 'a3'], ft: ['ftm', 'fta'] };
+  const highs = ms => {
+    const h = {};
+    for (const s of ms) {
+      const t = { ...sumUp(s.ev), min: s.min || 0 };
+      for (const [k] of GROUPS.flat()) h[k] = Math.max(h[k] || 0, RATE[k] ? pct(t[RATE[k][0]], t[RATE[k][1]]) || 0 : t[k]);
+    }
+    return h;
+  };
+  const cell = (r, k, high) => {
+    if (!r || !r.m.n) return '0';
+    if (high) return r.hi ? (RATE[k] ? (r.hi[k] || 0).toFixed(1) : String(r.hi[k] || 0)) : '—';
+    return ((RATE[k] ? pct(r.m[RATE[k][0]], r.m[RATE[k][1]]) : r.m[k] / r.m.n) || 0).toFixed(1);
   };
   const makeRow = (a, list) => {
     const ms = list.filter(s => s.type === 'match'), ts = list.filter(s => s.type === 'train');
-    const now = new Date(), from = +new Date(now.getFullYear() - (now.getMonth() < 8 ? 1 : 0), 8, 1), sea = ms.filter(s => s.at >= from);
-    const pack = l => { const t = sumUp(l.flatMap(s => s.ev)); return { n: l.length, min: l.reduce((x, s) => x + (s.min || 0), 0), pts: t.pts, reb: t.reb, ast: t.ast, stl: t.stl, blk: t.blk, fgm: t.fgm, fga: t.fga, m3: t.m3, a3: t.a3, ftm: t.ftm, fta: t.fta, made: t.fgm + t.ftm, best: Math.max(0, ...l.map(s => sumUp(s.ev).best)) }; };
-    return { login: a.login, first: a.first, last: a.last, m: pack(ms), t: pack(ts), season: average(sea, sea), career: average(list, list) };
+    const pack = l => { const t = sumUp(l.flatMap(s => s.ev)); return { n: l.length, min: l.reduce((x, s) => x + (s.min || 0), 0), pts: t.pts, reb: t.reb, ast: t.ast, stl: t.stl, blk: t.blk, to: t.to, pf: t.pf, fgm: t.fgm, fga: t.fga, m3: t.m3, a3: t.a3, ftm: t.ftm, fta: t.fta, made: t.fgm + t.ftm, best: Math.max(0, ...l.map(s => sumUp(s.ev).best)) }; };
+    return { login: a.login, first: a.first, last: a.last, m: pack(ms), t: pack(ts), hi: highs(ms), card: a.card || {} };
   };
-  const isSultan = r => /^(sultan|султан)$/i.test(r.first) && /^(rizabekov|ризабеков)$/i.test(r.last);
-  const kOf = s => Math.min(1, 9 / Math.max(1, s.length)).toFixed(3);
+  const kOf = s => Math.min(1, 9 / 1.12 ** (s.length > 9) / Math.max(1, s.length)).toFixed(3);
 
   // Все игроки: общая база плюс аккаунты этого браузера, свои цифры всегда свежие
   let remote = [];
@@ -253,20 +260,95 @@
     return [...out.values()];
   };
   let picked = null;
+  const PEN = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l1-4L14 3l3 3L7 16zM12 5l3 3"/></svg>';
   const drawPlayer = () => {
-    const P = players(), star = P.find(isSultan), r = P.find(x => x.key === picked) || star, sul = !r || isSultan(r);
-    const own = r && r.m.n + r.t.n, rows = own ? [r.season, r.career] : sul ? START : [Array(8).fill('—'), Array(8).fill('—')];
-    const first = r?.first || 'Sultan', last = r?.last || 'Rizabekov';
-    $('#pc').innerHTML = `<div class="bg"><b aria-hidden="true"${sul ? '' : ' class="ltr"'}>${sul ? 8 : esc([...last][0])}</b></div>
-      ${sul ? '<div class="pic"><img src="sultan.webp" alt="Игрок в майке с номером 8, майка натянута на голову"></div>' : ''}
+    const P = players(), mineKey = me && (uid || 'me') + '/' + me, r = P.find(x => x.key === picked) || P.find(x => x.key === mineKey) || P[0], mine = r && r.key === mineKey;
+    const c = tidy(r?.card), first = r?.first || 'Твоя', last = r?.last || 'Карточка';
+    $('#pc').innerHTML = `<div class="bg"><b aria-hidden="true"${c.num.length > 1 ? ' class="wide2"' : ''}>${esc(c.num || (r ? [...last][0] : '?'))}</b></div>
+      <div class="pic" id="pic"></div>
       <div class="who"><h1 class="up" style="--i:4;--k:${kOf(last)}">${esc(first)} <b>${esc(last)}</b></h1>
-        <p class="badges up" style="--i:5">${sul ? '<span>#8</span><span>G</span>' : `<span>@${esc(r.login)}</span>`}</p>
-        <dl class="dims up" style="--i:6">${(sul ? [['Height', "6'0"], ['Weight', '61kg']] : [['Матчей', r.m.n], ['Тренировок', r.t.n]]).map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('')}</dl></div>
-      <div class="table" id="table"><div class="row hd"><span></span>${COLS.map(c => `<span>${c}</span>`).join('')}</div>${
-      ['Season', 'Career Stats'].map((n, i) => `<div class="row v" style="--r0:${i}">${[n, ...rows[i]].map((v, c) => `<span style="--c:${c}">${esc(v)}</span>`).join('')}</div>`).join('')}
-      <p>${own ? 'Season: матчи с 1 сентября. В Career проценты считаются вместе с тренировками.' : sul ? 'Пока стартовые цифры. После первой записи здесь будут настоящие.' : 'Пока нет ни одной записи.'}</p></div>`;
+        <p class="badges up" style="--i:5">${c.num ? `<span>#${esc(c.num)}</span>` : ''}<span>${r ? '@' + esc(r.login) : 'Зарегистрируйся, и она появится'}</span></p>
+        <dl class="dims up" style="--i:6"><div><dt>Рост</dt><dd>${esc(c.h || '—')}</dd></div><div><dt>Вес</dt><dd>${esc(c.w || '—')}</dd></div></dl>
+        ${r ? '' : '<button class="btn light up" style="--i:7" data-go="home">Создать аккаунт</button>'}</div>
+      ${mine ? `<button class="pen" id="pen" aria-label="Изменить карточку">${PEN}</button>` : ''}
+      <div class="table" id="table">${GROUPS.map((g, gi) => `<div class="grp" style="--n:${g.length}"><div class="row hd"><span></span>${g.map(([, n]) => `<span>${n}</span>`).join('')}</div>${
+        ['Average', 'Career high'].map((n, i) => `<div class="row v" style="--r0:${i}"><span style="--c:0">${n}</span>${g.map(([k], x) => `<span style="--c:${gi * 6 + x + 1}">${cell(r, k, i)}</span>`).join('')}</div>`).join('')}</div>`).join('')}</div>`;
     $('#pick').hidden = P.length < 2;
     $('#pick').innerHTML = P.map(x => `<button data-p="${esc(x.key)}" aria-pressed="${x === r}">${esc(x.first)} ${esc(x.last)}</button>`).join('');
+    if (c.ph) getPhoto(r, mine).then(src => {
+      const box = $('#pic');
+      if (!src || !box || box.firstChild || view !== 'players' || $('#pick [aria-pressed=true]')?.dataset.p !== r.key) return;
+      const im = new Image(); im.alt = `${r.first} ${r.last}`; im.src = src; box.append(im);
+    }).catch(() => {});
+  };
+
+  /* ---------- фото: лежит отдельно от итогов и грузится только для открытой карточки ---------- */
+  const OKIMG = /^data:image\/(webp|png);base64,[A-Za-z0-9+/=]+$/, cache = new Map();
+  const getPhoto = async (r, mine) => {
+    const login = r.login, id = r.key.slice(0, r.key.length - login.length - 1), tag = r.key + ':' + r.card.ph;
+    if (cache.has(tag)) return cache.get(tag);
+    const local = load('hoop.p.' + login, null);
+    let src = (mine || id === 'me') && local?.ph === r.card.ph ? local.src : null;
+    if (!src && db && id !== 'me') {
+      src = window.Supa ? await Supa.photo(id) : (await db.doc(`players/${id}/photo/${login}`).get()).data()?.src;
+      if (mine && src) store('hoop.p.' + login, { ph: r.card.ph, src });
+    }
+    if (!OKIMG.test(src || '')) return null;
+    cache.set(tag, src); return src;
+  };
+  const savePhoto = async (login, p) => {
+    if (window.Supa) return Supa.savePhoto(uid, p?.src || null);
+    const ref = db.doc(`players/${uid}/photo/${login}`);
+    return p?.src ? ref.set({ src: p.src }) : ref.delete();
+  };
+  // обрезает прозрачные поля и ужимает, чтобы карточка открывалась быстро
+  const shrink = async file => {
+    const url = URL.createObjectURL(file), im = new Image();
+    try { im.src = url; await im.decode(); } finally { URL.revokeObjectURL(url); }
+    const k0 = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), W = Math.round(im.naturalWidth * k0), H = Math.round(im.naturalHeight * k0);
+    const cv = Object.assign(document.createElement('canvas'), { width: W, height: H }), x = cv.getContext('2d', { willReadFrequently: true });
+    x.drawImage(im, 0, 0, W, H);
+    const d = x.getImageData(0, 0, W, H).data; let x0 = W, y0 = H, x1 = -1, y1 = -1, clear = 0;
+    for (let i = 3, n = 0; i < d.length; i += 4, n++) if (d[i] > 20) { const px = n % W, py = (n / W) | 0; if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; } else clear++;
+    if (x1 < 0) throw 0;
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    for (let k = Math.min(1, 1100 / Math.max(w, h)); k > .08; k *= .8) {
+      const o = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) });
+      const c = o.getContext('2d'); c.imageSmoothingQuality = 'high'; c.drawImage(cv, x0, y0, w, h, 0, 0, o.width, o.height);
+      const src = o.toDataURL('image/webp', .86);
+      if (src.length < 230000) return { src, solid: clear / (W * H) < .01 };
+    }
+    throw 0;
+  };
+
+  /* ---------- карандашик ---------- */
+  let draft = null; // undefined: фото не трогали, null: убрали, строка: новое
+  const showDraft = src => { const p = $('#e-pre'); p.hidden = !src; if (src) p.src = src; $('#e-del').hidden = !src; $('#e-pick').textContent = src ? 'Заменить фото' : 'Выбрать фото'; };
+  $('#pc').addEventListener('click', async e => {
+    if (!e.target.closest('#pen')) return;
+    const c = tidy(accts[me].card);
+    $('#e-num').value = c.num; $('#e-h').value = c.h; $('#e-w').value = c.w; $('#e-err').textContent = ''; $('#e-file').value = '';
+    draft = undefined; showDraft(null); $('#edit').showModal();
+    if (c.ph) { const src = await getPhoto({ login: me, key: (uid || 'me') + '/' + me, card: c }, true).catch(() => null); if (draft === undefined && src) showDraft(src); }
+  });
+  $('#e-pick').onclick = () => $('#e-file').click();
+  $('#e-del').onclick = () => { draft = null; showDraft(null); $('#e-err').textContent = ''; };
+  $('#e-file').onchange = async e => {
+    const f = e.target.files[0], er = $('#e-err'); e.target.value = ''; if (!f) return;
+    er.textContent = 'Обрабатываю фото…';
+    try { const r = await shrink(f); draft = r.src; showDraft(r.src); er.textContent = r.solid ? 'У фото есть фон. С прозрачным PNG карточка будет красивее.' : ''; }
+    catch { er.textContent = 'Не получилось открыть это фото. Попробуй PNG.'; }
+  };
+  $('#e-no').onclick = () => $('#edit').close();
+  $('#edit').addEventListener('click', e => { if (e.target.id === 'edit') e.target.close(); });
+  $('#edit form').onsubmit = e => {
+    e.preventDefault();
+    const num = $('#e-num').value.trim(), a = accts[me], er = $('#e-err');
+    if (!/^\d{0,3}$/.test(num)) { er.textContent = 'Номер: только цифры, до трёх'; return; }
+    const card = { ...tidy(a.card), num, h: $('#e-h').value.trim(), w: $('#e-w').value.trim() };
+    if (draft !== undefined) { card.ph = draft ? Date.now() : 0; a.pd = 1; if (!store('hoop.p.' + me, { ph: card.ph, src: draft })) { er.textContent = 'В браузере не хватило места для фото'; return; } }
+    a.card = card; a.cd = Date.now(); store('hoop.accts', accts);
+    $('#edit').close(); picked = null; drawPlayer(); drawLive(true); push(); toast('Карточка обновлена');
   };
   $('#pick').onclick = e => { if (e.target.dataset.p) { picked = e.target.dataset.p; drawPlayer(); } };
 
@@ -321,7 +403,7 @@
     return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 200000 }, k, 256));
   };
   const enter = a => {
-    accts[a.login] = a; store('hoop.accts', accts); me = a.login; store('hoop.me', me);
+    accts[a.login] = { ...accts[a.login], ...a }; store('hoop.accts', accts); me = a.login; store('hoop.me', me);
     sessions = load('hoop.s.' + me, []); dels = load('hoop.d.' + me, []); demo = false; picked = null;
     // записи, сделанные до появления аккаунтов, забирает первый зарегистрированный
     const old = load(OLD, []);
@@ -398,18 +480,26 @@
       for (const s of sessions.filter(s => s.d)) { const { d, ...body } = s; await home().collection('s').doc(s.id).set(body); if (me !== who) return; delete s.d; }
       for (const id of [...dels]) { await home().collection('s').doc(id).delete(); if (me !== who) return; dels = dels.filter(x => x !== id); }
       store('hoop.s.' + who, sessions); store('hoop.d.' + who, dels);
-      const row = makeRow(accts[who], sessions), ref = db.doc('players/' + uid), cur = await ref.get(), was = cur.exists && cur.data().accts?.[who];
+      const a = accts[who], ref = db.doc('players/' + uid), cur = await ref.get(), was = cur.exists && cur.data().accts?.[who];
       if (me !== who) return;
-      const flat = r => JSON.stringify([r.first, r.last, ...['m', 't'].map(k => Object.keys(row.m).map(f => r[k]?.[f])), r.season, r.career]);
+      const edit = a.cd;
+      if (edit) { if (a.pd) await savePhoto(who, load('hoop.p.' + who, null)); }
+      else if (was?.card) a.card = tidy(was.card);
+      const row = makeRow(a, sessions);
+      if (me !== who) return;
+      const flat = r => JSON.stringify([r.first, r.last, ...['m', 't'].map(k => Object.keys(row.m).map(f => r[k]?.[f])), GROUPS.flat().map(([f]) => r.hi?.[f]), tidy(r.card)]);
       if (!was || flat(was) !== flat(row)) cur.exists ? await ref.update({ accts: { [who]: row } }) : await ref.set({ accts: { [who]: row } });
+      if (edit && a.cd === edit) { delete a.cd; delete a.pd; }
+      store('hoop.accts', accts);
     } catch (e) { denied(e); if (e?.code === 'unavailable') setTimeout(push, 8000); }
     finally { busy = false; if (again) { again = false; push(); } }
   };
   // чужие данные приводим к ожидаемому виду
+  const tidy = c => ({ num: String(c?.num ?? '').slice(0, 3), h: String(c?.h ?? '').slice(0, 10), w: String(c?.w ?? '').slice(0, 10), ph: Number(c?.ph) || 0 });
   const clean = (key, r) => {
-    const num = o => Object.fromEntries(['n', 'min', 'pts', 'reb', 'ast', 'stl', 'blk', 'fgm', 'fga', 'm3', 'a3', 'ftm', 'fta', 'made', 'best'].map(f => [f, Math.max(0, Number(o?.[f]) || 0)]));
-    const arr = a => Array.from({ length: 8 }, (_, i) => String(a?.[i] ?? '—').slice(0, 6));
-    return { key, login: String(r?.login || '').slice(0, 20), first: String(r?.first || '').slice(0, 24), last: String(r?.last || '').slice(0, 24), m: num(r?.m), t: num(r?.t), season: arr(r?.season), career: arr(r?.career) };
+    const num = o => Object.fromEntries(['n', 'min', 'pts', 'reb', 'ast', 'stl', 'blk', 'to', 'pf', 'fgm', 'fga', 'm3', 'a3', 'ftm', 'fta', 'made', 'best'].map(f => [f, Math.max(0, Number(o?.[f]) || 0)]));
+    const hi = r?.hi && Object.fromEntries(GROUPS.flat().map(([f]) => [f, Math.max(0, Number(r.hi[f]) || 0)]));
+    return { key, login: String(r?.login || '').slice(0, 20), first: String(r?.first || '').slice(0, 24), last: String(r?.last || '').slice(0, 24), m: num(r?.m), t: num(r?.t), hi, card: tidy(r?.card) };
   };
   const connect = async () => {
     try {
@@ -424,9 +514,13 @@
       const can = user ? await user.can?.('data.write') : null;
       cloud = !db ? 'off' : window.Supa ? 'on' : uid && can !== false ? 'on' : 'read';
       db?.collection('players').onSnapshot(q => {
-        remote = q.docs.flatMap(d => Object.entries(d.data()?.accts || {}).map(([l, r]) => clean(d.id + '/' + l, r))).filter(r => r.login);
+        const next = q.docs.flatMap(d => Object.entries(d.data()?.accts || {}).map(([l, r]) => clean(d.id + '/' + l, r))).filter(r => r.login);
+        const same = JSON.stringify(next) === JSON.stringify(remote); remote = next;
+        const mine = remote.find(r => r.key === uid + '/' + me);
+        if (mine && !accts[me].cd) accts[me].card = mine.card;
+        if (same) return;
         if (view === 'leaders') drawLeaders();
-        if (view === 'players' && !$('#pc').matches(':hover')) drawPlayer();
+        if (view === 'players') drawPlayer();
       }, () => {});
     } catch { cloud = 'off'; }
     redraw(); startSync();
@@ -439,12 +533,12 @@
 
   /* ---------- профиль ---------- */
   const drawProfile = () => {
-    const a = accts[me], sul = a && isSultan(a);
+    const a = accts[me], num = tidy(a?.card).num;
     $('#profile').classList.toggle('out', !a); $('#pl-b').hidden = !!a;
     $('#pl-n').style.setProperty('--k', kOf(a?.last || 'Профиль'));
     $('#pl-n').innerHTML = a ? `${esc(a.first)} <b>${esc(a.last)}</b>` : 'Твой <b>Профиль</b>';
-    $('#pl-l').textContent = !a || sul ? '8' : [...a.last][0].toUpperCase();
-    $('#pl-s').textContent = !a ? 'Зарегистрируйся, чтобы видеть свои записи и прогресс' : sul ? "#8  ·  G  ·  6'0  ·  61kg" : '@' + a.login;
+    $('#pl-l').textContent = !a ? '' : num || [...a.last][0].toUpperCase();
+    $('#pl-s').textContent = !a ? 'Зарегистрируйся, чтобы видеть свои записи и прогресс' : ['@' + a.login, num && '#' + num, a.card?.h, a.card?.w].filter(Boolean).join('  ·  ');
     $('#where').textContent = cloud === 'on' ? 'Записи сохраняются в твоём аккаунте.' : 'Записи хранятся в этом браузере.';
     if (!a) return;
     const L = all(), ms = L.filter(s => s.type === 'match'), t = sumUp(L.flatMap(s => s.ev));
