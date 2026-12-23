@@ -354,3 +354,89 @@ body, .window, .card, .box, .sum { transition: background-color .5s, color .5s; 
   .row > :first-child, .row.v { font-size: 16px; }
 }
 @media (min-width: 680px) and (max-width: 979px) { .fly { height: 76%; } }
+
+/* ========== ФИЛЬТРЫ, ГРАФИК, КАРТА, ШЕРИНГ ========== */
+.filt { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.filt .seg button { padding: 0 18px; white-space: nowrap; }
+.stack { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.first, .ex { display: none; }
+.zero .first { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 34px; align-items: center; padding: 34px; }
+.zero .filt, .zero .sum, .zero .cols, .out .filt, .out .first { display: none; }
+.first h2 { font: 900 clamp(44px, 5vw, 66px)/.9 var(--head); }
+.first p { margin: 14px 0 22px; max-width: 46ch; color: var(--mute); }
+.fb { display: flex; flex-wrap: wrap; gap: 8px; }
+.ex { display: block; font-size: 14px; color: var(--mute); padding-left: 8px; }
+.ghost { opacity: .5; }
+.ghost.sm { max-width: 240px; margin: 0 auto -16px; opacity: .4; }
+.lead0 { margin-bottom: 14px; }
+.tip { position: relative; z-index: 2; margin: auto clamp(20px, 4.5vw, 56px) 16px; width: fit-content; padding: 6px 6px 6px 18px; min-height: 54px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-radius: 18px; font-size: 15px; background: rgba(60, 60, 60, .82); }
+.tip:not(:has(button)) { padding-right: 18px; }
+.tip button { min-height: 44px; padding: 0 16px; border-radius: 13px; background: #f0f0ed; color: #111; font-weight: 600; font-size: 15px; }
+.pen.shr { right: 74px; }
+
+#metric { margin-bottom: 18px; }
+#metric button { background: none; padding: 0 13px; }
+#metric button[aria-pressed=true] { background: var(--btn); }
+.lead { display: flex; gap: 30px; margin-bottom: 8px; }
+.lead b { display: block; font: 900 50px/.95 var(--head); }
+.lead small { font-size: 13px; color: var(--mute); }
+.plot { position: relative; }
+.plot svg { display: block; width: 100%; touch-action: pan-y; border-radius: 10px; }
+.plot text { font-size: 12px; fill: var(--mute); }
+.plot .gr { stroke: var(--line); }
+.plot .av { stroke: var(--mute); stroke-width: 1.500; stroke-dasharray: 4 5; }
+.plot .cur { stroke: var(--mute); }
+.plot .li { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-dasharray: 1; animation: line 1.2s .1s var(--ease) both; }
+.plot .pt { fill: var(--ink); stroke: var(--white); stroke-width: 2; animation: fade .4s calc(.2s + var(--i) * .7s) both; transition: r .2s; }
+.plot .pt.o { fill: var(--white); stroke: var(--ink); }
+.plot.still * { animation: none; }
+@keyframes line { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.tt { position: absolute; pointer-events: none; padding: 8px 12px; border-radius: 13px; background: var(--btn); color: var(--btnink); font-size: 14px; white-space: nowrap; max-width: 100%; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
+.tt b { font-size: 17px; }
+.tt small { display: block; opacity: .75; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.key i.da { height: 0; width: 16px; border-radius: 0; background: none; border-top: 2px dashed var(--mute); vertical-align: middle; }
+.key i.ro { border-radius: 50%; }
+.key i.ro.o { background: none; border: 2px solid var(--btn); }
+.key i.xx { background: none; width: auto; font-style: normal; font-size: 17px; line-height: 11px; color: var(--ink); height: auto; }
+.key i.ramp { width: 44px; background: linear-gradient(90deg, color-mix(in srgb, var(--ink) 7%, transparent), color-mix(in srgb, var(--ink) 57%, transparent)); }
+
+.court { display: block; width: 100%; height: auto; overflow: hidden; border-radius: 16px; background: var(--soft); }
+.court .ln { fill: none; stroke: var(--ink); stroke-opacity: .5; stroke-width: .7; }
+.court .hit { fill: var(--ink); stroke: var(--soft); stroke-width: .5; }
+.court .mis { fill: none; stroke: var(--ink); stroke-width: .8; stroke-opacity: .75; stroke-linecap: round; }
+.court .ar { fill: var(--ink); stroke: var(--white); stroke-width: .9; animation: fade .7s both; }
+.court text { font: 700 7px Inter, sans-serif; text-anchor: middle; fill: var(--ink); stroke: var(--soft); stroke-width: 1.800; paint-order: stroke; stroke-linejoin: round; }
+.court .sm { font-size: 4.300px; font-weight: 550; }
+.tapc { cursor: crosshair; touch-action: manipulation; background: var(--white); border: 1px solid var(--line); }
+.pin { fill: none; stroke: var(--ink); stroke-width: 1; animation: pin 1.4s ease-in-out infinite alternate; }
+.pin2 { fill: var(--ink); }
+@keyframes pin { from { stroke-opacity: 1; } to { stroke-opacity: .3; } }
+.tap:disabled { opacity: .35; pointer-events: none; }
+.zl { display: grid; gap: 9px; margin-top: 16px; }
+.zl .zone { grid-template-columns: minmax(0, 172px) 1fr 92px; }
+.cw.one { max-width: 300px; }
+.acts { display: flex; gap: 8px; }
+.acts .btn { min-height: 46px; border-radius: 15px; }
+
+#q-p { color: var(--mute); }
+.sform { display: grid; gap: 14px; padding: 22px; }
+.sprev { height: min(52vh, 480px); display: grid; place-items: center; }
+.sprev img { max-width: 100%; max-height: min(52vh, 480px); border-radius: 18px; box-shadow: 0 12px 34px rgba(0, 0, 0, .28); }
+.sform .fb .btn { flex: 1 1 auto; }
+.toast { padding-right: 20px; overflow: hidden; }
+.toast.undo { padding-right: 8px; }
+.toast.undo::after { content: ""; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: currentColor; opacity: .5; transform-origin: left; animation: left 8s linear both; }
+@keyframes left { to { transform: scaleX(0); } }
+
+@media (max-width: 679px) {
+  .filt .seg { width: 100%; }
+  .filt .seg button { padding: 0 6px; font-size: 14px; }
+  .zero .first { grid-template-columns: minmax(0, 1fr); padding: 22px 18px; gap: 20px; }
+  #metric { margin-inline: -14px; padding-inline: 14px; width: auto; }
+  .zl .zone { grid-template-columns: 128px 1fr 88px; }
+  .tip { margin-inline: 14px; }
+}
+.live .banner { min-height: 204px; }
+.live .banner .mini { gap: 11px; }
+@media (max-width: 679px) { .pen { width: 44px; height: 44px; top: 12px; right: 12px; } .pen.shr { right: 62px; } }
+.rec .court, .rec[open] .court { width: 100%; transform: none; }

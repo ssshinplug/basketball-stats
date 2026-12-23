@@ -9,7 +9,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23141414'/%3E%3Cpath d='M1 16h30M16 1v30M5 5q9 11 0 22M27 5q-9 11 0 22' stroke='%23fff' stroke-width='2' fill='none'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300..800&family=Sofia+Sans+Extra+Condensed:wght@900&display=swap">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script>try { document.documentElement.dataset.mode = JSON.parse(localStorage.getItem("hoop.theme")) || "light"; } catch { document.documentElement.dataset.mode = "light"; }</script>
 </head>
 <body>
@@ -56,13 +56,21 @@
       <h1 class="up" style="--i:2" id="pl-n"></h1>
       <p class="up" style="--i:3" id="pl-s"></p>
       <button class="btn dark up" style="--i:4" id="pl-b" data-go="home">Создать аккаунт</button>
+      <button class="btn dark up" style="--i:4" id="pl-sh" data-share hidden>Поделиться карточкой</button>
     </section>
-    <dl class="sum up" id="sum" style="--i:4"></dl>
-    <div class="cols up" style="--i:5">
-      <section class="box"><div class="bh"><h2>Прогресс</h2><div class="seg" id="metric"><button data-m="fg">FG%</button><button data-m="pts">Очки</button></div></div><div id="chart"></div></section>
-      <section class="box"><div class="bh"><h2>Записи</h2><div class="seg" id="filter"><button data-f="all">Все</button><button data-f="train">Тренировки</button><button data-f="match">Матчи</button></div></div><div id="list"></div></section>
+    <section class="box first up" id="first" style="--i:4"></section>
+    <p class="ex" id="ex" hidden>Это пример, он не сохраняется. <button class="link" data-demo>Убрать</button></p>
+    <div class="filt up" style="--i:4"><div class="seg" id="filter" role="group" aria-label="Тип записей"><button data-f="all">Все</button><button data-f="match">Матчи</button><button data-f="train">Тренировки</button></div>
+      <div class="seg" id="period" role="group" aria-label="Период"><button data-p="all">Всё время</button><button data-p="90">3 месяца</button><button data-p="30">30 дней</button><button data-p="7">7 дней</button></div></div>
+    <dl class="sum up" id="sum" style="--i:5"></dl>
+    <div class="cols up" style="--i:6">
+      <div class="stack">
+        <section class="box"><div class="bh"><h2>Прогресс</h2></div><div class="sorts" id="metric" role="group" aria-label="Показатель"></div><div id="chart"></div></section>
+        <section class="box"><div class="bh"><h2>Карта бросков</h2><div class="seg" id="mapmode"><button data-map="zone">Зоны</button><button data-map="dot">Точки</button></div></div><div id="map"></div></section>
+      </div>
+      <section class="box"><div class="bh"><h2>Записи</h2></div><div id="list"></div></section>
     </div>
-    <footer class="foot"><span id="where"></span><button class="link" id="logout">Выйти</button><button class="link" id="copy">Скопировать резервную копию</button><button class="link" id="restore">Восстановить из копии</button>
+    <footer class="foot"><span id="where"></span><button class="link" id="logout">Выйти</button><button class="link" id="csv">Скачать таблицу CSV</button><button class="link" id="copy">Скопировать резервную копию</button><button class="link" id="restore">Восстановить из копии</button>
       <textarea id="paste" hidden aria-label="Текст резервной копии" placeholder="Вставь сюда текст резервной копии"></textarea></footer>
   </main>
   <button class="theme" id="theme"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M10 1a9 9 0 1 0 0 18A9 9 0 0 0 10 1zm0 2.500v13a6.500 6.500 0 0 1 0-13z"/></svg></button>
@@ -76,11 +84,23 @@
   <div class="pair"><button type="button" class="btn line" id="e-no">Отмена</button><button class="btn dark">Сохранить</button></div>
   <p class="hint">Карточку видят все, кто открывает сайт.</p>
 </form></dialog>
+<dialog class="edit" id="ask" aria-labelledby="q-t" aria-describedby="q-p"><form method="dialog">
+  <h2 id="q-t"></h2><p id="q-p"></p>
+  <div class="pair"><button class="btn line" id="q-no" value="">Оставить</button><button class="btn dark" id="q-yes" value="yes">Удалить</button></div>
+</form></dialog>
+<dialog class="edit" id="share" aria-labelledby="s-t"><div class="sform">
+  <h2 id="s-t">Поделиться</h2>
+  <div class="seg" id="s-kind"><button data-k="one" id="s-one">Эта запись</button><button data-k="avg">Average</button><button data-k="hi">Career high</button></div>
+  <div class="sprev"><img id="s-img" alt="Карточка со статистикой" hidden></div>
+  <div class="seg" id="s-size"><button>Пост 4:5</button><button data-tall="1">Сторис 9:16</button></div>
+  <p class="err" id="s-err" role="alert"></p>
+  <div class="fb"><button class="btn dark" id="s-go" hidden>Отправить</button><button class="btn line" id="s-save">Скачать PNG</button><button class="btn line" id="s-no">Закрыть</button></div>
+</div></dialog>
 <div class="toast" id="toast" role="status" hidden><span></span><button hidden></button></div>
 <script src="config.js?v=2"></script>
 <script src="supabase.js"></script>
-<script src="cloud.js?v=3"></script>
+<script src="cloud.js?v=4"></script>
 <script src="ball.js"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

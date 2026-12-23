@@ -11,7 +11,7 @@
      Событие: 'lay+', 'mid-', '3+', '2-', 'ft+' или 'reb', 'ast', 'stl', 'blk', 'to', 'pf' */
   let accts = load('hoop.accts', {}), me = load('hoop.me', null); if (!accts[me]) me = null;
   let sessions = me ? load('hoop.s.' + me, []) : [], dels = me ? load('hoop.d.' + me, []) : [], live = load(LIVE, null), demo = false;
-  const ui = { mode: 'train', title: '', note: '', f: 'all', m: 'fg', l: 'match', sm: 'pts', st: 'n', per: 'avg', auth: 'new', ...load(UI, {}) };
+  const ui = { mode: 'train', title: '', note: '', f: 'all', m: 'fg', l: 'match', sm: 'pts', st: 'n', per: 'avg', auth: 'new', in: 'btn', p: 'all', map: 'zone', ...load(UI, {}) };
   const ZONES = {
     train: [['lay', 'Лей-ап'], ['mid', 'Средний'], ['3', 'Трёхочковый'], ['ft', 'Штрафной']],
     match: [['2', '2 очка'], ['3', '3 очка'], ['ft', 'Штрафной']],
@@ -43,6 +43,8 @@
 
   // Пример для просмотра: только в памяти, в записи не попадает
   const mk = (n, type, title, str, min, note = '') => ({ id: 'demo' + n, type, title, note, at: new Date().setHours(18, 30, 0, 0) - n * 864e5, ms: min * 6e4, min, ev: str.split(' ').flatMap(x => { const [e, c] = x.split('*'); return Array(+c || 1).fill(e); }) });
+  const SPOT = { lay: [[68, 27], [84, 24], [75, 31]], 2: [[70, 28], [83, 25], [45, 50], [110, 44], [76, 68]], mid: [[42, 40], [110, 42], [76, 64], [56, 66]], 3: [[4, 14], [22, 78], [76, 92], [128, 78], [146, 16]] };
+  const place = s => { s.xy = {}; s.ev.forEach((e, i) => { const p = SPOT[e.slice(0, -1)]; if (p) s.xy[i] = p[(i * 7 + (e.endsWith('+') ? 0 : 2)) % p.length]; }); return s; };
   const DEMO = [
     mk(1, 'match', 'Игра во дворе', '2+*2 2- 2+*3 3+*2 3-*2 ft+*3 ft- 2-*2 reb*5 ast*4 stl*2 to*2 pf', 28, 'Чаще отдавать после прохода'),
     mk(3, 'train', 'Броски после школы', 'lay+*12 lay-*3 mid+*11 mid-*9 3+*9 3-*11 ft+*13 ft-*5', 50),
@@ -50,7 +52,49 @@
     mk(8, 'train', 'Трёхочковые', 'lay+*6 lay-*2 3+*14 3-*22 ft+*8 ft-*4', 45),
     mk(11, 'match', '', '2+*3 2-*5 3+ 3-*4 ft+*2 ft-*2 reb*3 ast*3 stl to*4 pf*3', 26),
     mk(14, 'train', '', 'lay+*9 lay-*5 mid+*7 mid-*10 3+*5 3-*11 ft+*9 ft-*7', 40),
-  ];
+  ].map(place);
+
+  /* ---------- площадка ----------
+     Место броска: [x, y] в дециметрах, кольцо сверху, (0,0) левый верхний угол. Размеры FIBA.
+     Хранится в session.xy по номеру события: {"3": [40, 62]}. У старых записей его нет. */
+  const BX = 75, BY = 15.75, CW = 150, CH = 112;
+  const AREAS = { rim: 'Под кольцом', ml: 'Средний слева', mc: 'Средний по центру', mr: 'Средний справа', cl: 'Левый угол', wl: 'Трёхочковый слева', top: 'Трёхочковый по центру', wr: 'Трёхочковый справа', cr: 'Правый угол' };
+  const areaOf = (x, y) => {
+    const r = Math.hypot(x - BX, y - BY), g = Math.atan2(x - BX, y - BY) * 180 / Math.PI;
+    if (r < 20) return 'rim';
+    if (y < 29.9 ? Math.abs(x - BX) > 66 : r > 67.5) return y < 29.9 ? (x < BX ? 'cl' : 'cr') : g < -30 ? 'wl' : g > 30 ? 'wr' : 'top';
+    return g < -36 ? 'ml' : g > 36 ? 'mr' : 'mc';
+  };
+  const kindOf = (type, x, y) => { const q = areaOf(x, y); return ['cl', 'wl', 'top', 'wr', 'cr'].includes(q) ? '3' : type === 'match' ? '2' : q === 'rim' ? 'lay' : 'mid'; };
+  const spots = list => list.flatMap(s => Object.entries(s.xy || {}).flatMap(([i, p]) => {
+    const e = s.ev[i], x = Number(p?.[0]), y = Number(p?.[1]);
+    return /^(lay|mid|2|3)[+-]$/.test(e || '') && x >= 0 && x <= CW && y >= 0 && y <= CH ? [{ x, y, hit: e.endsWith('+') }] : [];
+  }));
+  const LINES = `<g class="ln"><path d="M9 0V29.900A67.500 67.500 0 0 0 141 29.900V0M50.500 0V58H99.500V0M57 58a18 18 0 0 0 36 0M62.500 12v3.750a12.500 12.500 0 0 0 25 0V12M66 12h18"/><circle cx="75" cy="15.750" r="2.300"/></g>`;
+  const ray = g => { const r = g * Math.PI / 180; return `${(BX + 220 * Math.sin(r)).toFixed(1)} ${(BY + 220 * Math.cos(r)).toFixed(1)}`; };
+  const dots = list => {
+    const same = {};
+    return list.map(({ x, y, hit }) => {
+      // повторы с одной точки раскладываем спиралью, чтобы было видно каждый
+      const n = same[x + ',' + y] = (same[x + ',' + y] ?? -1) + 1, r = Math.min(8, 1.9 * Math.sqrt(n)), g = n * 2.4;
+      const X = (x + r * Math.cos(g)).toFixed(1), Y = (y + r * Math.sin(g)).toFixed(1);
+      return hit ? `<circle class="hit" cx="${X}" cy="${Y}" r="2"/>` : `<path class="mis" d="M${X} ${Y}m-1.500-1.500l3 3m0-3l-3 3"/>`;
+    }).join('');
+  };
+  const LAB = { rim: [75, 26], ml: [32, 36], mc: [75, 66], mr: [118, 36], cl: [4.5, 15], wl: [19, 84], top: [75, 97], wr: [131, 84], cr: [145.5, 15] };
+  const tally = list => { const z = {}; for (const s of list) { const t = z[areaOf(s.x, s.y)] ??= [0, 0]; t[1]++; t[0] += s.hit; } return z; };
+  const areasSvg = z => {
+    const f = k => `class="ar" style="fill-opacity:${z[k] ? (.05 + .6 * Math.min(1, z[k][0] / z[k][1] / .7)).toFixed(2) : 0}"`;
+    return `<defs><clipPath id="arc"><path d="M9 0V29.900A67.500 67.500 0 0 0 141 29.900V0z"/></clipPath>
+      <mask id="out"><path fill="#fff" d="M0 0H150V112H0z"/><path d="M9 0V29.900A67.500 67.500 0 0 0 141 29.900V0z"/></mask>
+      <mask id="inn"><path fill="#fff" d="M0 0H150V112H0z"/><circle cx="75" cy="15.750" r="20"/></mask></defs>
+      <g mask="url(#out)"><path ${f('cl')} d="M0 0H9V29.900H0z"/><path ${f('cr')} d="M141 0H150V29.900H141z"/>
+      <path ${f('wl')} d="M75 15.750L${ray(-30)}H0V29.900H52z"/><path ${f('wr')} d="M75 15.750L${ray(30)}H150V29.900H98z"/><path ${f('top')} d="M75 15.750L${ray(-30)}L${ray(30)}z"/></g>
+      <g clip-path="url(#arc)"><g mask="url(#inn)"><path ${f('ml')} d="M75 0V15.750L${ray(-36)}H0V0z"/><path ${f('mr')} d="M75 0V15.750L${ray(36)}H150V0z"/><path ${f('mc')} d="M75 15.750L${ray(-36)}L${ray(36)}z"/></g></g>
+      <circle ${f('rim')} cx="75" cy="15.750" r="20"/>`;
+  };
+  const areaLabels = z => Object.entries(z).map(([k, [m, n]]) => { const [x, y] = LAB[k]; return k === 'cl' || k === 'cr' ? `<text x="${x}" y="${y}" class="sm" dy="1.600" transform="rotate(-90 ${x} ${y})">${p0(pct(m, n))} ${m}/${n}</text>` : `<text x="${x}" y="${y}">${p0(pct(m, n))}<tspan x="${x}" dy="5.500" class="sm">${m}/${n}</tspan></text>`; }).join('');
+  const court = (inner, cls = '', label = 'Карта бросков') => `<svg class="court ${cls}" viewBox="0 0 ${CW} ${CH}" role="img" aria-label="${label}">${inner}</svg>`;
 
   /* ---------- уведомление ---------- */
   let tt;
@@ -58,23 +102,56 @@
     const el = $('#toast'), b = el.children[1];
     el.hidden = true; void el.offsetWidth; el.hidden = false;
     el.children[0].textContent = text; b.hidden = !label; b.textContent = label || '';
-    el.style.paddingRight = label ? '' : '20px';
+    el.classList.toggle('undo', !!label);
     b.onclick = () => { el.hidden = true; fn(); };
-    clearTimeout(tt); tt = setTimeout(() => el.hidden = true, label ? 7000 : 3000);
+    clearTimeout(tt); tt = setTimeout(() => el.hidden = true, label ? 8000 : 3000);
   };
+  // Подтверждение: true, если согласился
+  const ask = (title, text, yes = 'Удалить') => new Promise(done => {
+    const d = $('#ask'); $('#q-t').textContent = title; $('#q-p').textContent = text; $('#q-yes').textContent = yes;
+    d.returnValue = ''; d.onclose = () => done(d.returnValue === 'yes'); d.showModal(); $('#q-no').focus();
+  });
+  $('#ask').addEventListener('click', e => { if (e.target.id === 'ask') e.target.close(''); });
+
+  /* ---------- движение ---------- */
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
+  // Цифры докручиваются от прошлого значения к новому: <b data-r="ключ">12.5</b>
+  const seen = {};
+  const roll = root => root.querySelectorAll('[data-r]').forEach(el => {
+    const text = el.textContent, m = /^\d+(\.\d+)?/.exec(text), k = el.dataset.r; if (!m) { delete seen[k]; return; }
+    const to = +m[0], from = seen[k] ?? 0, dec = m[1] ? m[1].length - 1 : 0, t0 = performance.now(); seen[k] = to;
+    if (from === to || calm.matches || document.hidden) return;
+    const step = now => {
+      if (!el.isConnected) return;
+      const p = Math.min(1, Math.max(0, now - t0) / 900), v = from + (to - from) * (1 - (1 - p) ** 4);
+      el.textContent = p < 1 ? v.toFixed(dec) + text.slice(m[0].length) : text;
+      if (p < 1) requestAnimationFrame(step);
+    };
+    step(t0);
+  });
+  const bump = el => { if (!calm.matches) el.animate([{ transform: 'scale(1.140)' }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' }); };
 
   /* ---------- вкладки ---------- */
   const VIEWS = ['home', 'players', 'leaders', 'profile'];
-  let view = 'home';
-  const show = v => {
-    if (!VIEWS.includes(v)) v = 'home';
+  let view = 'home', turn = 0, first = true;
+  const swap = (v, dir) => {
     VIEWS.forEach(x => $('#' + x).hidden = x !== v);
-    $$('.nav button').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
     view = v;
     if (v === 'players') drawPlayer();
     if (v === 'leaders') drawLeaders();
     if (v === 'profile') drawProfile();
-    moveNav(); scrollTo(0, 0);
+    scrollTo(0, 0);
+    if (dir) $('#' + v).animate([{ opacity: 0, transform: `translateX(${dir * 46}px)` }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.22,1,.36,1)' });
+  };
+  const show = v => {
+    if (!VIEWS.includes(v)) v = 'home';
+    $$('.nav button').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    moveNav();
+    const id = ++turn, dir = Math.sign(VIEWS.indexOf(v) - VIEWS.indexOf(view));
+    if (first || !dir || calm.matches) { first = false; return swap(v, 0); }
+    // старая вкладка коротко уходит в сторону, новая приезжает с другой
+    $('#' + view).animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${dir * -30}px)` }], { duration: 150, easing: 'ease-in' });
+    setTimeout(() => { if (id === turn) swap(v, dir); }, 135);
   };
   const moveNav = () => {
     const b = $('.nav [aria-current]'), i = $('.nav i');
@@ -84,7 +161,10 @@
   addEventListener('hashchange', () => show(location.hash.slice(1)));
   addEventListener('resize', moveNav);
   document.fonts?.ready.then(moveNav);
-  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (!b) return;
+    if (b.dataset.rec && !live) { ui.mode = b.dataset.rec; store(UI, ui); drawCard(); }
+    go(b.dataset.go);
+  });
 
   /* ---------- главная: карточка ---------- */
   // сетка: четыре уровня узлов, между ними ромбы
@@ -151,7 +231,10 @@
     } else {
       const m = live.type === 'match';
       c.innerHTML = `<div class="banner">${HOOP}<button class="clock" id="clock"></button><div><div class="big" id="big"></div><div class="mini" id="mini"></div></div></div>
-      <div class="body"><div class="shots">${ZONES[live.type].map(([k, n]) => `<div class="shot"><div>${n}<small data-z="${k}"></small></div>
+      <div class="body"><div class="seg" role="group" aria-label="Как записывать броски"><button data-in="btn" aria-pressed="${ui.in !== 'map'}">Кнопки</button><button data-in="map" aria-pressed="${ui.in === 'map'}">Карта</button></div>
+      ${ui.in === 'map' ? `<div class="cw"><svg class="court tapc" id="court" viewBox="0 0 ${CW} ${CH}" role="img" aria-label="Площадка: нажми туда, откуда бросал">${LINES}<g id="cdots"></g><g id="cpin"></g></svg></div>
+      <div class="shot"><div id="cname"></div><button class="tap hit" data-shot="+">Попал</button><button class="tap miss" data-shot="-">Мимо</button></div>` : ''}
+      <div class="shots">${ZONES[live.type].filter(([k]) => ui.in !== 'map' || k === 'ft').map(([k, n]) => `<div class="shot"><div>${n}<small data-z="${k}"></small></div>
         <button class="tap hit" data-ev="${k}+" aria-label="${n}: попал">${m ? '+' + PTS[k] : 'Попал'}</button><button class="tap miss" data-ev="${k}-" aria-label="${n}: промазал">${m ? 'Мимо' : 'Промазал'}</button></div>`).join('')}</div>
       ${m ? `<div class="sts">${STATS.map(k => `<button class="tap st" data-ev="${k}">${k.toUpperCase()}<b data-s="${k}">0</b></button>`).join('')}</div>` : ''}
       <button class="btn line wide" id="undo">Отменить последнее</button>
@@ -159,6 +242,22 @@
     }
     drawLive(true);
   };
+
+  // выбранная точка на площадке: остаётся, пока не нажмёшь другую, чтобы записать серию с одного места
+  let pin = null;
+  const drawCourt = () => {
+    if (!$('#court')) return;
+    $('#cdots').innerHTML = dots(spots([live]));
+    $('#cpin').innerHTML = pin ? `<circle class="pin" cx="${pin[0]}" cy="${pin[1]}" r="5"/><circle class="pin2" cx="${pin[0]}" cy="${pin[1]}" r="1.400"/>` : '';
+    const k = pin && kindOf(live.type, ...pin), z = pin && tally(spots([live]))[areaOf(...pin)];
+    $('#cname').innerHTML = pin ? `${ZONES[live.type].find(x => x[0] === k)[1]}<small>${AREAS[areaOf(...pin)]}${z ? `, ${z[0]} из ${z[1]}` : ''}</small>` : 'Откуда бросок?<small>Нажми на площадку</small>';
+    $$('[data-shot]').forEach(b => b.disabled = !pin);
+  };
+  $('#card').addEventListener('click', e => {
+    const c = e.target.closest('#court'); if (!c) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(c.getScreenCTM().inverse());
+    pin = [Math.max(0, Math.min(CW, Math.round(p.x))), Math.max(0, Math.min(CH, Math.round(p.y)))]; drawCourt();
+  });
 
   const theLive = () => live;
   const drawClock = () => {
@@ -178,16 +277,19 @@
     const t = sumUp(live.ev), m = live.type === 'match';
     if (!title.dataset.live) { title.dataset.live = 1; title.innerHTML = '<span></span><span></span><span></span>'; }
     const lines = m ? [t.pts + ' PTS', t.reb + ' REB', t.ast + ' AST'] : ['FG ' + p0(pct(t.fgm, t.fga)), '3P ' + p0(pct(t.m3, t.a3)), 'FT ' + p0(pct(t.ftm, t.fta))];
-    lines.forEach((s, i) => { const el = title.children[i]; if (el.textContent !== s) el.textContent = s; });
+    lines.forEach((s, i) => { const el = title.children[i]; if (el.textContent !== s) { el.textContent = s; if (!first) { el.style.animation = 'none'; el.style.transformOrigin = '0 50%'; bump(el); } } });
     const sh = live.ev.filter(e => /[+-]$/.test(e)).slice(-30);
     trail.innerHTML = sh.map(e => `<i class="${e.endsWith('+') ? 'y' : ''}"${first ? ' style="animation:none"' : ''}></i>`).join('');
     if (!first) [...trail.children].slice(0, -1).forEach(i => i.style.animation = 'none');
     if (ending) return;
     drawClock();
+    drawCourt();
+    const bigWas = $('#big').textContent;
     $('#big').innerHTML = m ? `${t.pts}<small>${plural(t.pts, 'очко', 'очка', 'очков')}</small>` : `${p0(pct(t.fgm, t.fga))}<small>с игры</small>`;
+    if (!first && $('#big').textContent !== bigWas) { $('#big').style.transformOrigin = '0 100%'; bump($('#big')); }
     $('#mini').innerHTML = [m ? ['FG', p0(pct(t.fgm, t.fga))] : null, ['3P', p0(pct(t.m3, t.a3))], ['FT', p0(pct(t.ftm, t.fta))], ['Серия', t.run]].filter(Boolean).map(([a, b]) => `<span>${a} <b>${b}</b></span>`).join('');
     $$('[data-z]').forEach(el => { const z = t.z[el.dataset.z] || [0, 0]; el.textContent = z[1] ? `${z[0]} из ${z[1]}, ${p0(pct(...z))}` : '0 из 0'; });
-    $$('[data-s]').forEach(el => el.textContent = t[el.dataset.s]);
+    $$('.st [data-s]').forEach(el => { const s = String(t[el.dataset.s]); if (el.textContent !== s) { el.textContent = s; if (!first) bump(el); } });
     $('#undo').disabled = !live.ev.length;
   };
 
@@ -195,21 +297,33 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.auth) { ui.auth = b.dataset.auth; store(UI, ui); drawCard(); }
     else if (b.dataset.mode) { ui.mode = b.dataset.mode; store(UI, ui); drawCard(); $(`[data-mode=${ui.mode}]`).focus(); }
-    else if (b.dataset.ev) {
-      const ev = b.dataset.ev; live.ev.push(ev); keep(); drawLive();
+    else if (b.dataset.in) { ui.in = b.dataset.in; store(UI, ui); drawCard(); $(`[data-in=${ui.in}]`).focus(); }
+    else if (b.dataset.ev || (b.dataset.shot && pin)) {
+      const ev = b.dataset.ev || kindOf(live.type, ...pin) + b.dataset.shot;
+      if (b.dataset.shot) (live.xy ??= {})[live.ev.length] = pin;
+      live.ev.push(ev); keep(); drawLive();
       if (/[+-]$/.test(ev)) { const hit = ev.endsWith('+'); throwBall(hit); if (hit) window.spinBall?.(1.6); }
     } else ({
-      start() { live = { type: ui.mode, title: ui.title.trim(), note: ui.note.trim(), at: Date.now(), acc: 0, run: Date.now(), ev: [] }; ending = false; ui.title = ui.note = ''; store(UI, ui); keep(); drawCard(); scrollTo(0, 0); },
+      start() { live = { type: ui.mode, title: ui.title.trim(), note: ui.note.trim(), at: Date.now(), acc: 0, run: Date.now(), ev: [], xy: {} }; ending = false; pin = null; ui.title = ui.note = ''; store(UI, ui); keep(); drawCard(); scrollTo(0, 0); },
       clock() { if (live.run) { live.acc = elapsed(); live.run = 0; } else live.run = Date.now(); keep(); drawClock(); },
-      undo() { live.ev.pop(); keep(); drawLive(true); },
+      undo() { live.ev.pop(); if (live.xy) delete live.xy[live.ev.length]; keep(); drawLive(true); },
       end() { live.wasRun = !!live.run; live.acc = elapsed(); live.run = 0; delete live.min; ending = true; keep(); drawCard(); },
       back() { ending = false; if (live.wasRun) live.run = Date.now(); delete live.min; keep(); drawCard(); },
-      drop() { const old = live; live = null; ending = false; keep(); drawCard(); toast('Сессия удалена', 'Вернуть', () => { live = old; ending = true; keep(); go('home'); drawCard(); }); },
+      async drop() {
+        const n = live.ev.length, who = me;
+        if (n && !await ask('Удалить сессию?', `${MODE[live.type]}, ${n} ${plural(n, 'действие', 'действия', 'действий')}. Запись ещё не сохранена.`)) return;
+        const old = live; live = null; ending = false; keep(); drawCard();
+        toast('Сессия удалена', 'Вернуть', () => {
+          if (me !== who) return;
+          if (live) return toast('Уже идёт новая запись');
+          live = old; ending = true; keep(); go('home'); drawCard();
+        });
+      },
       save() {
         if (!live.ev.length) { toast('Сначала запиши хотя бы одно действие'); return; }
         const min = Math.max(0, Math.min(600, Number($('#f-min').value) || 0));
-        sessions.push({ id: 's' + Date.now(), type: live.type, title: live.title.trim(), note: live.note.trim(), at: live.at, ms: live.acc, min, ev: live.ev, d: 1 });
-        const ok = keepAll(); live = null; ending = false; keep(); drawCard(); ui.f = 'all'; go('profile');
+        sessions.push({ id: 's' + Date.now(), type: live.type, title: live.title.trim(), note: live.note.trim(), at: live.at, ms: live.acc, min, ev: live.ev, ...(Object.keys(live.xy || {}).length ? { xy: live.xy } : {}), d: 1 });
+        const ok = keepAll(); live = null; ending = false; keep(); drawCard(); ui.f = ui.p = 'all'; go('profile');
         toast(ok ? 'Сохранено' : 'Браузер не дал сохранить: сделай резервную копию внизу профиля');
       },
     })[b.id]?.();
@@ -261,6 +375,7 @@
   };
   let picked = null;
   const PEN = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l1-4L14 3l3 3L7 16zM12 5l3 3"/></svg>';
+  const SHR = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V2.500M6 6l4-4 4 4M4 10v7h12v-7"/></svg>';
   const drawPlayer = () => {
     const P = players(), mineKey = me && (uid || 'me') + '/' + me, r = P.find(x => x.key === picked) || P.find(x => x.key === mineKey) || P[0], mine = r && r.key === mineKey;
     const c = tidy(r?.card), first = r?.first || 'Твоя', last = r?.last || 'Карточка';
@@ -270,9 +385,11 @@
         <p class="badges up" style="--i:5">${c.num ? `<span>#${esc(c.num)}</span>` : ''}<span>${r ? '@' + esc(r.login) : 'Зарегистрируйся, и она появится'}</span></p>
         <dl class="dims up" style="--i:6"><div><dt>Рост</dt><dd>${esc(c.h || '—')}</dd></div><div><dt>Вес</dt><dd>${esc(c.w || '—')}</dd></div></dl>
         ${r ? '' : '<button class="btn light up" style="--i:7" data-go="home">Создать аккаунт</button>'}</div>
-      ${mine ? `<button class="pen" id="pen" aria-label="Изменить карточку">${PEN}</button>` : ''}
+      ${mine ? `<button class="pen" id="pen" aria-label="Изменить карточку">${PEN}</button><button class="pen shr" data-share aria-label="Поделиться карточкой">${SHR}</button>` : ''}
+      ${r && !r.m.n ? `<p class="tip up" style="--i:8">${mine ? 'Матчей пока нет. Запиши первый, и цифры ниже оживут.<button data-go="home" data-rec="match">Записать матч</button>' : 'Матчей пока нет, поэтому здесь нули.'}</p>` : ''}
       <div class="table" id="table">${GROUPS.map((g, gi) => `<div class="grp" style="--n:${g.length}"><div class="row hd"><span></span>${g.map(([, n]) => `<span>${n}</span>`).join('')}</div>${
-        ['Average', 'Career high'].map((n, i) => `<div class="row v" style="--r0:${i}"><span style="--c:0">${n}</span>${g.map(([k], x) => `<span style="--c:${gi * 6 + x + 1}">${cell(r, k, i)}</span>`).join('')}</div>`).join('')}</div>`).join('')}</div>`;
+        ['Average', 'Career high'].map((n, i) => `<div class="row v" style="--r0:${i}"><span style="--c:0">${n}</span>${g.map(([k], x) => `<span style="--c:${gi * 6 + x + 1}"><span data-r="${esc(r?.key)}${k}${i}">${cell(r, k, i)}</span></span>`).join('')}</div>`).join('')}</div>`).join('')}</div>`;
+    roll($('#table'));
     $('#pick').hidden = P.length < 2;
     $('#pick').innerHTML = P.map(x => `<button data-p="${esc(x.key)}" aria-pressed="${x === r}">${esc(x.first)} ${esc(x.last)}</button>`).join('');
     if (c.ph) getPhoto(r, mine).then(src => {
@@ -369,10 +486,11 @@
       const d = m ? r.m : r.t, few = P && d[P[1]] < MIN;
       return { r, d, few, v: !d.n || few ? null : P ? pct(d[P[0]], d[P[1]]) : avg ? d[k] / d.n : d[k] };
     }).sort((a, b) => (b.v ?? -1) - (a.v ?? -1) || b.d.n - a.d.n);
+    const none = L.length && L.every(x => x.v == null);
     const max = Math.max(1e-9, ...L.map(x => x.v ?? 0));
     const w = n => m ? plural(n, 'матч', 'матча', 'матчей') : plural(n, 'тренировка', 'тренировки', 'тренировок');
     const unit = P ? 'процент' : avg ? (m ? 'за матч' : 'за тренировку') : 'всего';
-    $('#board').innerHTML = L.length ? L.map(({ r, d, few, v }, i) => `<button class="lr${i === 0 && v != null ? ' one' : ''}" data-p="${esc(r.key)}" style="--i:${i}">
+    $('#board').innerHTML = L.length ? (none ? `<div class="box empty lead0"><b>${m ? 'Матчей ещё никто не записал' : 'Тренировок ещё никто не записал'}</b><p>${P ? `Для процентов нужно хотя бы ${MIN} бросков.` : 'Первая же запись выведет тебя на первое место.'}</p><button class="btn dark" data-go="home" data-rec="${ui.l}">${m ? 'Записать матч' : 'Начать тренировку'}</button></div>` : '') + L.map(({ r, d, few, v }, i) => `<button class="lr${i === 0 && v != null ? ' one' : ''}" data-p="${esc(r.key)}" style="--i:${i}">
       <span class="rk">${v == null ? '—' : 1 + L.filter(x => (x.v ?? -1) > v).length}</span><span class="nm">${esc(r.first)} ${esc(r.last)}<small>@${esc(r.login)}, ${d.n} ${w(d.n)}</small></span>
       <u><i style="width:${v == null ? 0 : v / max * 100}%"></i></u><span class="vl">${v == null ? '—' : P || avg ? v.toFixed(1) : v}<small>${v != null ? unit : few && d.n ? `меньше ${MIN} бросков` : 'нет записей'}</small></span></button>`).join('')
       : '<div class="box empty"><b>Пока никого нет</b><p>Зарегистрируйся и запиши первую игру, тогда ты и откроешь таблицу.</p><button class="btn dark" data-go="home">Создать аккаунт</button></div>';
@@ -440,7 +558,7 @@
     } catch (e) { say(e?.say || 'Не получилось, попробуй ещё раз'); }
     finally { if (b.isConnected) { b.disabled = false; b.textContent = n ? 'Создать аккаунт' : 'Войти'; } }
   });
-  $('#logout').onclick = () => { stopSync(); if (window.Supa) { uid = null; Supa.signOut(); } me = null; store('hoop.me', null); sessions = []; dels = []; picked = null; ui.auth = 'in'; store(UI, ui); drawCard(); go('home'); };
+  $('#logout').onclick = () => { $('#toast').hidden = true; stopSync(); if (window.Supa) { uid = null; Supa.signOut(); } me = null; store('hoop.me', null); sessions = []; dels = []; picked = null; ui.auth = 'in'; store(UI, ui); drawCard(); go('home'); };
 
   /* ---------- общая база ----------
      data/users/<id>/<логин>      аккаунт, личное
@@ -541,50 +659,222 @@
     $('#pl-s').textContent = !a ? 'Зарегистрируйся, чтобы видеть свои записи и прогресс' : ['@' + a.login, num && '#' + num, a.card?.h, a.card?.w].filter(Boolean).join('  ·  ');
     $('#where').textContent = cloud === 'on' ? 'Записи сохраняются в твоём аккаунте.' : 'Записи хранятся в этом браузере.';
     if (!a) return;
-    const L = all(), ms = L.filter(s => s.type === 'match'), t = sumUp(L.flatMap(s => s.ev));
-    const pts = ms.map(s => sumUp(s.ev).pts), hi = pts.length ? Math.max(...pts) : null;
-    $('#sum').innerHTML = [['Тренировок', L.length - ms.length], ['Матчей', ms.length], ['FG%', f1(pct(t.fgm, t.fga))], ['PPG', f1(pts.length ? pts.reduce((a, b) => a + b, 0) / pts.length : null)]]
-      .map(([a, b]) => `<div><dt>${a}</dt><dd>${b}</dd></div>`).join('') + `<div class="hi"><dt>Career High, очки за матч</dt><dd>${hi ?? '—'}</dd></div>`;
-    drawChart(); drawList();
+    const none = !sessions.length && !demo;
+    $('#profile').classList.toggle('zero', none); $('#pl-sh').hidden = !sessions.length;
+    if (none) return drawFirst();
+    drawSum(); drawChart(); drawMap(); drawList();
   };
-  const drawChart = () => {
-    $$('#metric button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === ui.m));
-    const fg = ui.m === 'fg';
-    const D = all().filter(s => fg ? sumUp(s.ev).fga : s.type === 'match').slice(0, matchMedia('(max-width:679px)').matches ? 7 : 9).reverse()
-      .map(s => { const t = sumUp(s.ev); return { s, v: fg ? pct(t.fgm, t.fga) : t.pts }; });
-    if (!D.length) { $('#chart').innerHTML = `<div class="empty"><b>График появится здесь</b><p>${fg ? 'Нужна хотя бы одна запись с бросками с игры.' : 'Нужен хотя бы один сохранённый матч.'}</p></div>`; return; }
-    const max = Math.max(...D.map(d => d.v), 1);
-    $('#chart').innerHTML = `<div class="bars">${D.map((d, i) => `<div class="${d.s.type === 'train' ? 't' : ''}" style="--i:${i}">${Math.round(d.v)}<i style="height:${d.v / max * 78}%"></i><span>${new Date(d.s.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}</span></div>`).join('')}</div>
-      <p class="key"><span><i></i>Матч</span>${fg ? '<span><i class="t"></i>Тренировка</span>' : ''}<span>${fg ? 'Процент с игры, старые слева' : 'Очки за матч, старые слева'}</span></p>`;
-  };
-  const drawList = () => {
+  const drawFirst = () => $('#first').innerHTML = `<div class="ghost" aria-hidden="true">${court(LINES + dots([[30, 74, 1], [75, 92, 1], [121, 74, 0], [58, 62, 1], [95, 48, 0], [73, 30, 1]].map(([x, y, hit]) => ({ x, y, hit }))))}</div>
+    <div><h2>Начни с первой записи</h2><p>Здесь появятся графики прогресса, карта бросков и история. Отмечай броски прямо во время игры, это одно нажатие.</p>
+    <div class="fb"><button class="btn dark" data-go="home" data-rec="train">Начать тренировку</button><button class="btn line" data-go="home" data-rec="match">Записать матч</button><button class="link" data-demo>Посмотреть на примере</button></div></div>`;
+
+  /* ---------- фильтры: один ряд на весь профиль ---------- */
+  const PERIOD = [['all', 'Всё время'], ['90', '3 месяца'], ['30', '30 дней'], ['7', '7 дней']];
+  const inPeriod = () => ui.p === 'all' ? all() : all().filter(s => s.at >= Date.now() - ui.p * 864e5);
+  const picks = () => inPeriod().filter(s => ui.f === 'all' || s.type === ui.f);
+  const nothing = (b, p) => `<div class="empty"><b>${b}</b><p>${p}</p>${ui.p !== 'all' || ui.f !== 'all' ? '<button class="btn line" data-reset>Сбросить фильтры</button>' : ''}</div>`;
+  const drawSum = () => {
     $$('#filter button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ui.f));
-    const A = all(), L = A.filter(s => ui.f === 'all' || s.type === ui.f), el = $('#list');
-    if (!L.length) {
-      el.innerHTML = `<div class="empty"><b>${A.length ? 'Таких записей нет' : 'Записей пока нет'}</b><p>Запиши тренировку или матч, и они появятся здесь.</p><button class="btn dark" data-go="home">Начать запись</button>${A.length ? '' : '<button class="link" style="justify-self:center" id="demo">Посмотреть на примере</button>'}</div>`;
-      return;
-    }
-    el.innerHTML = (demo && !sessions.length ? '<p class="hint" style="text-align:left;padding-bottom:10px">Это пример, он не сохраняется. <button class="link" id="demo">Убрать</button></p>' : '') + L.map(s => {
-      const t = sumUp(s.ev), m = s.type === 'match', d = new Date(s.at);
+    $$('#period button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === ui.p));
+    $('#ex').hidden = !(demo && !sessions.length);
+    const L = picks(), ms = L.filter(s => s.type === 'match'), t = sumUp(L.flatMap(s => s.ev)), M = sumUp(ms.flatMap(s => s.ev)), n = ms.length;
+    const per = k => n ? f1(M[k] / n) : '—', hi = n ? Math.max(...ms.map(s => sumUp(s.ev).pts)) : '—';
+    const best = L.length ? Math.max(...L.map(s => sumUp(s.ev).best)) : '—';
+    const T = ui.f === 'match' ? [['Матчей', n], ['PPG', per('pts')], ['RPG', per('reb')], ['APG', per('ast')], ['Рекорд, очки за матч', hi]]
+      : ui.f === 'train' ? [['Тренировок', L.length], ['Бросков', t.fga + t.fta], ['FG%', f1(pct(t.fgm, t.fga))], ['3P%', f1(pct(t.m3, t.a3))], ['Лучшая серия попаданий', best]]
+      : [['Тренировок', L.length - n], ['Матчей', n], ['FG%', f1(pct(t.fgm, t.fga))], ['PPG', per('pts')], ['Рекорд, очки за матч', hi]];
+    $('#sum').innerHTML = T.map(([a, b], i) => `<div${i === 4 ? ' class="hi"' : ''}><dt>${a}</dt><dd data-r="sum${a}">${b}</dd></div>`).join('');
+    roll($('#sum'));
+  };
+
+  /* ---------- график ---------- */
+  const METRIC = [['pts', 'Очки', 'match'], ['reb', 'Подборы', 'match'], ['ast', 'Передачи', 'match'], ['fg', 'FG%'], ['p3', '3P%'], ['ft', 'FT%'], ['made', 'Попадания', 'train']];
+  let chartAt = null, drawnW = 0;
+  const drawChart = still => {
+    const opts = METRIC.filter(([, , only]) => ui.f === 'all' || !only || only === ui.f);
+    const [k, name, only] = opts.find(x => x[0] === ui.m) || opts.find(x => x[0] === 'fg');
+    const x0 = $('#metric').scrollLeft;
+    $('#metric').innerHTML = opts.map(([a, n]) => `<button data-m="${a}" aria-pressed="${a === k}">${n}</button>`).join(''); $('#metric').scrollLeft = x0;
+    const Q = RATE[k], el = $('#chart'); chartAt = null;
+    const D = picks().filter(s => !only || s.type === only).map(s => ({ s, t: sumUp(s.ev) })).filter(d => !Q || d.t[Q[1]]).slice(0, 30).reverse();
+    const sum = f => D.reduce((a, d) => a + f(d.t), 0), val = t => Q ? pct(t[Q[0]], t[Q[1]]) : k === 'made' ? t.fgm + t.ftm : t[k];
+    if (!D.length) { el.innerHTML = nothing('Графика пока нет', Q ? 'Нужна хотя бы одна запись с такими бросками.' : only === 'match' ? 'Нужен хотя бы один матч.' : 'Нужна хотя бы одна тренировка.'); return; }
+    const mean = l => Q ? pct(l.reduce((a, d) => a + d.t[Q[0]], 0), l.reduce((a, d) => a + d.t[Q[1]], 0)) : l.reduce((a, d) => a + val(d.t), 0) / l.length;
+    const avg = mean(D), n = D.length, u = Q ? '%' : '', q = Math.min(5, n >> 1), diff = q > 1 ? mean(D.slice(-q)) - mean(D.slice(-2 * q, -q)) : null;
+    const W = drawnW = el.clientWidth || 480, H = 236, L = 34, Rr = 18, T = 18, B = 28;
+    const top = Q ? 100 : (m => { const s = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => m <= s * 4) || Math.ceil(m / 4); return s * 4; })(Math.max(1, ...D.map(d => val(d.t))));
+    const X = i => n === 1 ? (L + W - Rr) / 2 : L + 8 + i * (W - L - Rr - 8) / (n - 1), Y = v => T + (H - T - B) * (1 - v / top);
+    const day = s => new Date(s.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+    const P = D.map((d, i) => [X(i), Y(val(d.t))]), mixed = !only && ui.f === 'all';
+    const ticks = [...new Set(n < 3 ? D.map((_, i) => i) : [0, (n - 1) >> 1, n - 1])];
+    el.innerHTML = `<div class="lead"><div><b data-r="ch${k}">${avg.toFixed(1)}${u}</b><small>${Q ? 'в среднем' : only === 'match' ? 'в среднем за матч' : 'в среднем за тренировку'}</small></div>${diff == null ? '' : `<div><b>${Math.abs(diff) < .05 ? '0.0' : (diff > 0 ? '+' : '−') + Math.abs(diff).toFixed(1)}</b><small>последние ${q} к ${q} до них${Q ? ', п.п.' : ''}</small></div>`}</div>
+      <div class="plot${still ? ' still' : ''}"><svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" tabindex="0" role="img" aria-label="${name} по записям, всего точек: ${n}. Стрелками можно пройти по точкам.">
+      ${[0, 1, 2, 3, 4].map(i => { const v = top * i / 4, y = Y(v).toFixed(1); return `<path class="gr" d="M${L} ${y}H${W - Rr + 8}"/><text x="${L - 7}" y="${y}" dy="4" text-anchor="end">${v}</text>`; }).join('')}
+      ${ticks.map(i => `<text x="${X(i).toFixed(1)}" y="${H - 7}" text-anchor="${n > 2 && i === n - 1 ? 'end' : 'middle'}"${n > 2 && i === n - 1 ? ' dx="12"' : ''}>${day(D[i].s)}</text>`).join('')}
+      <path class="av" d="M${L} ${Y(avg).toFixed(1)}H${W - Rr + 8}"/>
+      <path class="cur" id="cur" d="" />
+      ${n > 1 ? `<path class="li" pathLength="1" d="M${P.map(p => p.map(v => v.toFixed(1)).join(' ')).join('L')}"/>` : ''}
+      ${P.map((p, i) => `<circle class="${mixed && D[i].s.type === 'train' ? 'pt o' : 'pt'}" style="--i:${i / n}" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.500"/>`).join('')}</svg><div class="tt" id="tt" hidden></div></div>
+      <p class="key"><span><i class="da"></i>Среднее</span>${mixed ? '<span><i class="ro"></i>Матч</span><span><i class="ro o"></i>Тренировка</span>' : ''}<span>${n === 1 ? 'Ещё одна запись, и появится линия' : `${n < 30 ? 'Все записи' : 'Последние 30'} слева направо по дате`}</span></p>`;
+    if (!still) roll(el);
+    chartAt = i => {
+      const tip = $('#tt'), c = $('#cur'), pts = el.querySelectorAll('.pt'); pts.forEach((p, j) => p.setAttribute('r', j === i ? 6.5 : 4.5));
+      if (i == null) { tip.hidden = true; c.setAttribute('d', ''); return; }
+      const { s, t } = D[i], v = val(t); c.setAttribute('d', `M${P[i][0].toFixed(1)} ${T}V${H - B}`);
+      tip.innerHTML = `<b>${Q ? v.toFixed(1) + '%' : v}</b> ${Q ? `${t[Q[0]]} из ${t[Q[1]]}` : name.toLowerCase()}<small>${esc(s.title || MODE[s.type])}, ${day(s)}</small>`;
+      tip.hidden = false; const w = tip.offsetWidth;
+      tip.style.left = Math.max(0, Math.min(W - w, P[i][0] - w / 2)) + 'px'; tip.style.top = (P[i][1] - tip.offsetHeight - 14 < 0 ? P[i][1] + 14 : P[i][1] - tip.offsetHeight - 14) + 'px';
+    };
+    const sv = el.querySelector('.plot svg'); let at = null;
+    const near = e => { const x = e.clientX - sv.getBoundingClientRect().left; at = P.reduce((b, p, i) => Math.abs(p[0] - x) < Math.abs(P[b][0] - x) ? i : b, 0); chartAt(at); };
+    sv.onpointermove = sv.onpointerdown = near;
+    sv.onpointerleave = e => { if (e.pointerType === 'mouse') { at = null; chartAt(null); } };
+    sv.onblur = () => { at = null; chartAt(null); };
+    sv.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return; e.preventDefault(); at = at == null ? (d > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, at + d)); chartAt(at); };
+  };
+  addEventListener('resize', () => { if (view === 'profile' && me && chartAt && $('#chart').clientWidth !== drawnW) drawChart(true); });
+
+  /* ---------- карта бросков ---------- */
+  const drawMap = () => {
+    $$('#mapmode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.map === ui.map));
+    const L = picks(), S = spots(L), el = $('#map'); $('#mapmode').hidden = !S.length;
+    if (!S.length) { el.innerHTML = `<div class="ghost sm" aria-hidden="true">${court(LINES)}</div>` + nothing('Карта пока пустая', 'Во время записи переключись с «Кнопки» на «Карта» и нажимай туда, откуда бросал.'); return; }
+    const z = tally(S), pts = ui.map === 'dot', rest = L.reduce((a, s) => a + sumUp(s.ev).fga, 0) - S.length;
+    el.innerHTML = `<div class="cw">${court(pts ? LINES + dots(S.slice(0, 500)) : areasSvg(z) + LINES + areaLabels(z), pts ? 'pts' : 'zn', 'Карта бросков, цифры по зонам в списке ниже')}</div>
+      <p class="key">${pts ? '<span><i class="ro"></i>Попал</span><span><i class="xx">×</i>Мимо</span>' : '<span><i class="ramp"></i>Темнее: выше процент</span>'}<span>${S.length} ${plural(S.length, 'бросок', 'броска', 'бросков')}</span></p>
+      <div class="zl">${Object.keys(AREAS).filter(k => z[k]).map((k, i) => `<div class="zone" style="--i:${i}"><span>${AREAS[k]}</span><u><i style="width:${pct(...z[k])}%"></i></u><b>${z[k].join('/')}, ${p0(pct(...z[k]))}</b></div>`).join('')}</div>
+      ${rest > 0 ? `<p class="hint" style="text-align:left;margin-top:12px">Ещё ${rest} ${plural(rest, 'бросок записан', 'броска записаны', 'бросков записаны')} кнопками, без места.</p>` : ''}`;
+  };
+
+  /* ---------- список ---------- */
+  let limit = 12;
+  const drawList = () => {
+    const L = picks(), el = $('#list'), open = new Set($$('.rec[open]').map(x => x.dataset.id));
+    if (!L.length) { el.innerHTML = nothing('Таких записей нет', 'Попробуй другой период или тип.'); return; }
+    el.innerHTML = L.slice(0, limit).map(s => {
+      const t = sumUp(s.ev), m = s.type === 'match', d = new Date(s.at), S = spots([s]);
       const zones = ZONES[s.type].filter(([k]) => t.z[k]).map(([k, n]) => `<div class="zone"><span>${n}</span><u><i style="width:${pct(...t.z[k])}%"></i></u><b>${t.z[k].join('/')}, ${p0(pct(...t.z[k]))}</b></div>`).join('');
       const chips = [...(m ? STATS.map(k => `${k.toUpperCase()} ${t[k]}`) : []), `Лучшая серия ${t.best}`, `${s.min} мин`];
-      return `<details class="rec" data-id="${esc(s.id)}"><summary><span class="d">${d.getDate()}<small>${d.toLocaleDateString('ru-RU', { month: 'short' })}</small></span>
+      return `<details class="rec" data-id="${esc(s.id)}"${open.has(s.id) ? ' open' : ''}><summary><span class="d">${d.getDate()}<small>${d.toLocaleDateString('ru-RU', { month: 'short' })}</small></span>
         <span class="n">${esc(s.title || MODE[s.type])}<small>${s.title ? MODE[s.type] + ', ' : ''}${d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</small></span>
         <span class="v">${m ? `${t.pts} PTS` : `${t.fgm + t.ftm}/${t.fga + t.fta}`}<small>FG ${p0(pct(t.fgm, t.fga))}</small></span>
         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7l5 5 5-5"/></svg></summary>
-        <div class="in">${zones}<div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div>${s.note ? `<q>${esc(s.note)}</q>` : ''}${s.id.startsWith('demo') ? '' : '<button class="link" data-del>Удалить запись</button>'}</div></details>`;
-    }).join('');
+        <div class="in">${zones}${S.length ? `<div class="cw one">${court(LINES + dots(S), 'pts', 'Броски этой записи')}</div>` : ''}<div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div>${s.note ? `<q>${esc(s.note)}</q>` : ''}${s.id.startsWith('demo') ? '' : '<div class="acts"><button class="btn line" data-sh>Поделиться</button><button class="btn line" data-del>Удалить</button></div>'}</div></details>`;
+    }).join('') + (L.length > limit ? `<button class="btn line wide" data-more style="margin-top:12px">Показать ещё ${Math.min(12, L.length - limit)}</button>` : '');
   };
+  const refilter = () => { limit = 12; store(UI, ui); drawSum(); drawChart(); drawMap(); drawList(); };
   $('#metric').onclick = e => { const m = e.target.dataset.m; if (m) { ui.m = m; store(UI, ui); drawChart(); } };
-  $('#filter').onclick = e => { const f = e.target.dataset.f; if (f) { ui.f = f; store(UI, ui); drawList(); } };
-  $('#list').addEventListener('click', e => {
-    if (e.target.id === 'demo') { demo = !demo; drawProfile(); }
-    if ('del' in e.target.dataset) {
-      const i = sessions.findIndex(s => s.id === e.target.closest('.rec').dataset.id), old = sessions[i]; if (i < 0) return;
-      sessions.splice(i, 1); dels.push(old.id); keepAll(); drawProfile();
-      toast('Запись удалена', 'Вернуть', () => { dels = dels.filter(x => x !== old.id); sessions.push({ ...old, id: 's' + Date.now(), d: 1 }); keepAll(); drawProfile(); });
+  $('#filter').onclick = e => { const f = e.target.dataset.f; if (f) { ui.f = f; refilter(); } };
+  $('#period').onclick = e => { const p = e.target.dataset.p; if (p) { ui.p = p; refilter(); } };
+  $('#mapmode').onclick = e => { const m = e.target.dataset.map; if (m) { ui.map = m; store(UI, ui); drawMap(); } };
+  $('#profile').addEventListener('click', async e => {
+    const b = e.target.closest('button'), d = b?.dataset; if (!b) return;
+    if ('demo' in d) { demo = !demo; ui.f = ui.p = 'all'; drawProfile(); }
+    if ('reset' in d) { ui.f = ui.p = 'all'; refilter(); }
+    if ('more' in d) { limit += 12; drawList(); }
+    const id = b.closest('.rec')?.dataset.id, s = id && sessions.find(x => x.id === id); if (!s) return;
+    if ('sh' in d) openShare(s);
+    if ('del' in d) {
+      const who = me, t = sumUp(s.ev);
+      if (!await ask('Удалить запись?', `${s.title || MODE[s.type]}, ${new Date(s.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}, ${s.type === 'match' ? `${t.pts} ${plural(t.pts, 'очко', 'очка', 'очков')}` : `${t.fgm + t.ftm} из ${t.fga + t.fta}`}. Она пропадёт из статистики и таблицы лидеров.`)) return;
+      const row = $$('.rec').find(x => x.dataset.id === id);
+      if (row && !calm.matches) { row.style.overflow = 'hidden'; row.animate([{ height: row.offsetHeight + 'px', opacity: 1 }, { height: 0, opacity: 0 }], { duration: 300, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' }); await new Promise(r => setTimeout(r, 290)); }
+      const i = sessions.findIndex(x => x.id === id); if (i < 0 || me !== who) return;
+      const [old] = sessions.splice(i, 1); dels.push(old.id); keepAll(); if (view === 'profile') drawProfile();
+      toast('Запись удалена', 'Вернуть', () => {
+        if (me !== who) return;
+        dels = dels.filter(x => x !== old.id); sessions.push({ ...old, id: 's' + Date.now(), d: 1 }); keepAll(); if (view === 'profile') drawProfile();
+      });
     }
   });
+
+  /* ---------- файлы ---------- */
+  const download = async (filename, blob) => {
+    if (!window.Supa && window.claude?.use) {
+      const d = await window.claude.use('downloads').catch(() => null);
+      if (d) { try { await d.save({ filename, data: blob }); return true; } catch { return false; } }
+    }
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); return true;
+  };
+  $('#csv').onclick = async () => {
+    const L = (sessions.length ? picks() : []).slice().sort((a, b) => a.at - b.at);
+    if (!L.length) return toast(sessions.length ? 'По этим фильтрам записей нет' : 'Выгружать пока нечего');
+    const q = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s) && isNaN(s)) s = "'" + s; return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rate = (m, a) => a ? pct(m, a).toFixed(1).replace('.', ',') : '';
+    const rows = L.map(s => { const t = sumUp(s.ev), d = new Date(s.at), m = s.type === 'match'; return [d.toLocaleDateString('ru-RU'), d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }), MODE[s.type], s.title, s.min, m ? t.pts : '', ...STATS.map(k => m ? t[k] : ''), t.fgm, t.fga, rate(t.fgm, t.fga), t.m3, t.a3, rate(t.m3, t.a3), t.ftm, t.fta, rate(t.ftm, t.fta), t.best, s.note]; });
+    const head = ['Дата', 'Время', 'Тип', 'Название', 'Минуты', 'PTS', ...STATS.map(k => k.toUpperCase()), 'FGM', 'FGA', 'FG%', '3PM', '3PA', '3P%', 'FTM', 'FTA', 'FT%', 'Лучшая серия', 'Заметка'];
+    const ok = await download(`basketball-${me}.csv`, new Blob(['\ufeff' + [head, ...rows].map(r => r.map(q).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    toast(ok ? `Выгружено записей: ${L.length}` : 'Файл не сохранён');
+  };
+
+  /* ---------- карточка для шеринга ---------- */
+  let sh = null, shBlob = null, shUrl = '', shTurn = 0;
+  const HF = '"Sofia Sans Extra Condensed", "Arial Narrow", Impact, sans-serif', TF = 'Inter, system-ui, sans-serif';
+  const paintCard = async () => {
+    const a = accts[me], c = tidy(a.card), r = makeRow(a, sessions), W = 1080, H = sh.tall ? 1920 : 1350, s = sh.kind === 'one' ? sh.s : null;
+    const n = r.m.n; let cap, sub, S;
+    if (s) {
+      const t = sumUp(s.ev), d = new Date(s.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+      cap = s.title || MODE[s.type]; sub = s.title ? `${MODE[s.type]}, ${d}` : d;
+      S = s.type === 'match' ? [['PTS', t.pts], ['REB', t.reb], ['AST', t.ast], ['STL', t.stl], ['BLK', t.blk], ['FG%', p0(pct(t.fgm, t.fga))]]
+        : [['Попаданий', t.fgm + t.ftm], ['Бросков', t.fga + t.fta], ['Серия', t.best], ['FG%', p0(pct(t.fgm, t.fga))], ['3P%', p0(pct(t.m3, t.a3))], ['FT%', p0(pct(t.ftm, t.fta))]];
+    } else {
+      const hi = sh.kind === 'hi'; cap = hi ? 'Career high' : 'Average'; sub = `${n} ${plural(n, 'матч', 'матча', 'матчей')}`;
+      S = [['pts', 'PTS'], ['reb', 'REB'], ['ast', 'AST'], ['fg', 'FG%'], ['p3', '3P%'], ['ft', 'FT%']].map(([k, l]) => [l, cell(r, k, hi)]);
+    }
+    await Promise.all([document.fonts.load(`900 99px ${HF}`, 'АбвAbc123'), document.fonts.load(`500 30px ${TF}`, 'АбвAbc123')]).catch(() => {});
+    const cv = Object.assign(document.createElement('canvas'), { width: W, height: H }), x = cv.getContext('2d');
+    const txt = (t, X, Y, font, fill, al = 'left') => { x.font = font; x.fillStyle = fill; x.textAlign = al; x.fillText(t, X, Y); };
+    const fit = (t, w, max, wt, f) => { let z = max; do x.font = `${wt} ${z}px ${f}`; while (x.measureText(t).width > w && (z -= 2) > 20); return z; };
+    const short = (t, w, font) => { x.font = font; if (x.measureText(t).width <= w) return t; const g = [...t]; while (g.length && x.measureText(g.join('') + '…').width > w) g.pop(); return g.join('') + '…'; };
+    const g = x.createRadialGradient(W * .7, H * .38, 40, W * .7, H * .38, H * .75); g.addColorStop(0, '#444'); g.addColorStop(.55, '#1f1f1f'); g.addColorStop(1, '#111'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+    const pt = H - 560, big = c.num || [...a.last][0].toUpperCase();
+    txt(big, W / 2, H * .62, `900 ${fit(big, W * .95, H * .72, 900, HF)}px ${HF}`, 'rgba(255,255,255,.05)', 'center');
+    const src = c.ph ? await getPhoto({ login: me, key: (uid || 'me') + '/' + me, card: c }, true).catch(() => null) : null;
+    if (src) {
+      const im = new Image(); im.src = src; await im.decode();
+      const bw = 720, bh = pt - 250, k = Math.min(bw / im.naturalWidth, bh / im.naturalHeight), w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k);
+      const o = Object.assign(document.createElement('canvas'), { width: w, height: h }), y = o.getContext('2d'); y.imageSmoothingQuality = 'high'; y.drawImage(im, 0, 0, w, h);
+      const d = y.getImageData(0, 0, w, h), p = d.data;
+      for (let i = 0; i < p.length; i += 4) { const v = ((p[i] * .2126 + p[i + 1] * .7152 + p[i + 2] * .0722) - 128) * 1.1 + 128; p[i] = p[i + 1] = p[i + 2] = v; }
+      y.putImageData(d, 0, 0); x.drawImage(o, W - w - 24, pt - h);
+      const f = x.createLinearGradient(0, 0, W, 0); f.addColorStop(.3, 'rgba(20,20,20,.6)'); f.addColorStop(.75, 'rgba(20,20,20,0)'); x.fillStyle = f; x.fillRect(0, 0, W, pt);
+    }
+    const ty = sh.tall ? 210 : 116;
+    txt(a.first, 72, ty, `350 ${fit(a.first, 900, 54, 350, TF)}px ${TF}`, '#c4c4c1');
+    const last = a.last.toUpperCase(), z = fit(last, 936, 210, 900, HF); txt(last, 68, ty + 28 + z * .74, `900 ${z}px ${HF}`, '#fff');
+    let by = ty + 28 + z * .74 + 74;
+    for (const [i, v] of [c.num && '#' + c.num, c.h, c.w].filter(Boolean).entries()) txt(v, 72, by + i * 54, `600 38px ${TF}`, i ? '#c4c4c1' : '#fff');
+    x.fillStyle = '#ecece8'; x.beginPath(); x.roundRect(36, pt, W - 72, 524, 48); x.fill();
+    txt(short(sub, 420, `500 30px ${TF}`), W - 84, pt + 78, `500 30px ${TF}`, '#5e5e5c', 'right');
+    const sw = x.measureText(short(sub, 420, `500 30px ${TF}`)).width; txt(short(cap, W - 200 - sw, `900 68px ${HF}`), 84, pt + 84, `900 68px ${HF}`, '#111');
+    S.forEach(([l, v], i) => { const X = 84 + (i % 3) * 312, Y = pt + 258 + (i / 3 | 0) * 188; txt(String(v), X, Y, `900 ${fit(String(v), 280, 150, 900, HF)}px ${HF}`, '#111'); txt(l, X + 2, Y + 38, `500 28px ${TF}`, '#5e5e5c'); });
+    if (sh.tall && window.Supa) txt(location.host + location.pathname.replace(/\/(index\.html)?$/, ''), W / 2, 100, `500 28px ${TF}`, '#9a9a97', 'center');
+    return new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(), 'image/png'));
+  };
+  const drawShare = async () => {
+    const id = ++shTurn; $('#s-one').hidden = !sh.s;
+    $$('#s-kind button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === sh.kind)); $$('#s-size button').forEach(b => b.setAttribute('aria-pressed', !!b.dataset.tall === !!sh.tall));
+    $('#s-go').disabled = $('#s-save').disabled = true; $('#s-err').textContent = '';
+    try {
+      const b = await paintCard(); if (id !== shTurn) return;
+      shBlob = b; URL.revokeObjectURL(shUrl); shUrl = URL.createObjectURL(b); const im = $('#s-img'); im.src = shUrl; im.hidden = false; bump(im);
+      let can = false; try { can = !!navigator.canShare?.({ files: [new File([b], 'card.png', { type: 'image/png' })] }); } catch {}
+      $('#s-go').hidden = !can; $('#s-go').disabled = $('#s-save').disabled = false;
+    } catch { if (id === shTurn) $('#s-err').textContent = 'Не получилось нарисовать карточку, попробуй ещё раз.'; }
+  };
+  const openShare = s => { sh = { s: s || null, kind: s ? 'one' : 'avg', tall: false }; $('#s-img').hidden = true; $('#share').showModal(); drawShare(); };
+  document.addEventListener('click', e => { if (e.target.closest('[data-share]') && me) openShare(); });
+  $('#s-kind').onclick = e => { if (e.target.dataset.k) { sh.kind = e.target.dataset.k; drawShare(); } };
+  $('#s-size').onclick = e => { if (e.target.tagName === 'BUTTON') { sh.tall = !!e.target.dataset.tall; drawShare(); } };
+  $('#s-save').onclick = async () => { if (!await download(`basketball-${me}.png`, shBlob)) $('#s-err').textContent = 'Картинка не сохранена.'; };
+  $('#s-go').onclick = async () => {
+    try { await navigator.share({ files: [new File([shBlob], `basketball-${me}.png`, { type: 'image/png' })] }); }
+    catch (e) { if (e.name !== 'AbortError') $('#s-err').textContent = 'Поделиться не вышло. Скачай картинку и отправь сам.'; }
+  };
+  $('#s-no').onclick = () => $('#share').close();
+  $('#share').addEventListener('click', e => { if (e.target.id === 'share') e.target.close(); });
 
   /* ---------- резервная копия ---------- */
   $('#copy').onclick = async () => {
@@ -599,7 +889,7 @@
     try {
       const okEv = /^((lay|mid|2|3|ft)[+-]|reb|ast|stl|blk|to|pf)$/;
       const add = JSON.parse(p.value).filter(s => MODE[s.type] && Number.isFinite(s.at) && Array.isArray(s.ev) && s.ev.every(e => okEv.test(e)) && !sessions.some(x => x.id === s.id))
-        .map(s => ({ id: String(s.id), type: s.type, title: String(s.title || ''), note: String(s.note || ''), at: s.at, ms: Number(s.ms) || 0, min: Number(s.min) || 0, ev: s.ev, d: 1 }));
+        .map(s => ({ id: String(s.id), type: s.type, title: String(s.title || ''), note: String(s.note || ''), at: s.at, ms: Number(s.ms) || 0, min: Number(s.min) || 0, ev: s.ev, ...(s.xy && typeof s.xy === 'object' ? { xy: Object.fromEntries(Object.entries(s.xy).filter(([i, p]) => s.ev[i] && Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) } : {}), d: 1 }));
       sessions.push(...add); keepAll(); p.value = ''; p.hidden = true; drawProfile(); toast(`Добавлено записей: ${add.length}`);
     } catch { toast('Не получилось прочитать копию'); }
   };
