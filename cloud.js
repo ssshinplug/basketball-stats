@@ -30,8 +30,8 @@
     const write = async q => { writes++; try { return await ask(q); } finally { writes++; } };
 
     const players = {
-      onSnapshot: next => watch(async () => (await ask(sb.from('profiles').select('id,login,first,last,row').limit(1000)))
-        .map(p => snap(p.id, { accts: { [p.login]: { ...p.row, login: p.login, first: p.first, last: p.last } } })), next, 30000),
+      onSnapshot: next => watch(async () => (await ask(sb.from('profiles').select('id,login,first,last,m:row->m,t:row->t,hi:row->hi,card:row->card').limit(1000)))
+        .map(({ id, ...p }) => snap(id, { accts: { [p.login]: p } })), next, 30000),
     };
     const sessions = {
       onSnapshot: next => watch(async () => {
@@ -77,6 +77,8 @@
       signUp: async (login, first, last, password) => player(check(await sb.auth.signUp({ email: mail(login), password, options: { data: { first, last } } }))),
       signIn: async (login, password) => player(check(await sb.auth.signInWithPassword({ email: mail(login), password }))),
       photo: async id => (await ask(sb.from('profiles').select('photo').eq('id', id)))[0]?.photo,
+      // история бросков для открытого профиля, в общий список она не входит
+      log: async id => (await ask(sb.from('profiles').select('log:row->log').eq('id', id)))[0]?.log,
       savePhoto: (id, photo) => write(sb.from('profiles').update({ photo }).eq('id', id)),
       signOut: () => sb.auth.signOut({ scope: 'local' }),
       // кто вошёл: id и логин из сохранённой сессии, работает и без сети

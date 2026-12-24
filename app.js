@@ -39,7 +39,7 @@
   const f1 = v => v == null ? '—' : v.toFixed(1);
   const mmss = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const plural = (n, a, b, c) => n % 10 === 1 && n % 100 !== 11 ? a : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? b : c;
-  const all = () => (sessions.length || !demo ? sessions : DEMO).slice().sort((a, b) => b.at - a.at);
+  const all = () => (guest ? hist?.list || [] : sessions.length || !demo ? sessions : DEMO).slice().sort((a, b) => b.at - a.at);
 
   // Пример для просмотра: только в памяти, в записи не попадает
   const mk = (n, type, title, str, min, note = '') => ({ id: 'demo' + n, type, title, note, at: new Date().setHours(18, 30, 0, 0) - n * 864e5, ms: min * 6e4, min, ev: str.split(' ').flatMap(x => { const [e, c] = x.split('*'); return Array(+c || 1).fill(e); }) });
@@ -139,24 +139,33 @@
   /* ---------- вкладки ---------- */
   const VIEWS = ['home', 'players', 'leaders', 'profile'];
   let view = 'home', turn = 0, first = true;
-  const swap = (v, dir) => {
+  // чужой игрок: логин из адреса #profile/логин или #players/логин; gkey уточняет, на кого нажали в таблице
+  let guest = null, gkey = null;
+  const mineKey = () => me && (uid || 'me') + '/' + me;
+  const swap = (v, dir, g) => {
     VIEWS.forEach(x => $('#' + x).hidden = x !== v);
     view = v;
+    if (guest !== g) { hist = null; limit = 12; }
+    guest = g; $('.window').classList.toggle('guest', !!g); $('#pbar').hidden = !g;
+    $$('#pbar [data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === v));
     if (v === 'players') drawPlayer();
     if (v === 'leaders') drawLeaders();
     if (v === 'profile') drawProfile();
     scrollTo(0, 0);
     if (dir) $('#' + v).animate([{ opacity: 0, transform: `translateX(${dir * 46}px)` }, { opacity: 1, transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.22,1,.36,1)' });
   };
-  const show = v => {
+  const show = path => {
+    let [v, g = null] = path.split('/');
     if (!VIEWS.includes(v)) v = 'home';
-    $$('.nav button').forEach(b => b.dataset.go === v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+    if (!g || !['players', 'profile'].includes(v)) g = null;
+    if (g && g === me && !(gkey?.endsWith('/' + g) && gkey !== mineKey())) g = null;
+    $$('.nav button').forEach(b => b.dataset.go === (g ? 'leaders' : v) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
     moveNav();
     const id = ++turn, dir = Math.sign(VIEWS.indexOf(v) - VIEWS.indexOf(view));
-    if (first || !dir || calm.matches) { first = false; return swap(v, 0); }
+    if (first || !dir || calm.matches) { first = false; return swap(v, 0, g); }
     // старая вкладка коротко уходит в сторону, новая приезжает с другой
     $('#' + view).animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${dir * -30}px)` }], { duration: 150, easing: 'ease-in' });
-    setTimeout(() => { if (id === turn) swap(v, dir); }, 135);
+    setTimeout(() => { if (id === turn) swap(v, dir, g); }, 135);
   };
   const moveNav = () => {
     const b = $('.nav [aria-current]'), i = $('.nav i');
@@ -359,10 +368,40 @@
     if (high) return r.hi ? (RATE[k] ? (r.hi[k] || 0).toFixed(1) : String(r.hi[k] || 0)) : '—';
     return ((RATE[k] ? pct(r.m[RATE[k][0]], r.m[RATE[k][1]]) : r.m[k] / r.m.n) || 0).toFixed(1);
   };
+  /* История для чужих глаз: по знаку на событие и ещё два знака на место броска.
+     Без названий, заметок и времени суток. Строка игрока в базе ограничена 8 КБ, поэтому берём свежие записи, пока влезают. */
+  const SHOTS = ['lay+', 'lay-', 'mid+', 'mid-', '2+', '2-', '3+', '3-', 'ft+', 'ft-'], LOGMAX = 5500, ch = n => String.fromCharCode(40 + n);
+  const packLog = list => {
+    let out = '';
+    for (const s of list.slice().sort((a, b) => b.at - a.at)) {
+      const d = new Date(s.at), day = Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5);
+      const ev = s.ev.map((e, i) => {
+        const k = SHOTS.indexOf(e), p = s.xy?.[i]; if (k < 0) return ch(10 + STATS.indexOf(e));
+        if (!p) return ch(k);
+        const [x, y] = p.map(Math.round); return x >= 0 && x <= CW && y >= 0 && y <= CH ? ch(16 + k * 4 + (x & 1) * 2 + (y & 1)) + ch(x >> 1) + ch(y >> 1) : ch(k);
+      }).join('');
+      const one = `${s.type[0]}${day.toString(36)}.${Math.round(s.min || 0).toString(36)}.${ev}`;
+      if (out.length + one.length + 1 > LOGMAX) break;
+      out += (out && ' ') + one;
+    }
+    return out;
+  };
+  const readLog = text => String(text).slice(0, 8000).split(' ').flatMap((one, n) => {
+    const q = /^([tm])([0-9a-z]{1,5})\.([0-9a-z]{1,3})\.(.*)$/.exec(one); if (!q) return [];
+    const u = new Date(parseInt(q[2], 36) * 864e5), ev = [], xy = {}, c = i => q[4].charCodeAt(i) - 40;
+    for (let i = 0; i < q[4].length; i++) {
+      const v = c(i);
+      if (v >= 0 && v < 10) ev.push(SHOTS[v]);
+      else if (v >= 10 && v < 16) ev.push(STATS[v - 10]);
+      else if (v >= 16 && v < 56) { const k = v - 16; xy[ev.length] = [c(++i) * 2 + (k >> 1 & 1), c(++i) * 2 + (k & 1)]; ev.push(SHOTS[k >> 2]); }
+      else return [];
+    }
+    return [{ id: 'g' + n, type: q[1] === 'm' ? 'match' : 'train', title: '', note: '', at: new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), 12).getTime() - n, min: parseInt(q[3], 36), ev, xy }];
+  });
   const makeRow = (a, list) => {
     const ms = list.filter(s => s.type === 'match'), ts = list.filter(s => s.type === 'train');
     const pack = l => { const t = sumUp(l.flatMap(s => s.ev)); return { n: l.length, min: l.reduce((x, s) => x + (s.min || 0), 0), pts: t.pts, reb: t.reb, ast: t.ast, stl: t.stl, blk: t.blk, to: t.to, pf: t.pf, fgm: t.fgm, fga: t.fga, m3: t.m3, a3: t.a3, ftm: t.ftm, fta: t.fta, made: t.fgm + t.ftm, best: Math.max(0, ...l.map(s => sumUp(s.ev).best)) }; };
-    return { login: a.login, first: a.first, last: a.last, m: pack(ms), t: pack(ts), hi: highs(ms), card: a.card || {} };
+    return { login: a.login, first: a.first, last: a.last, m: pack(ms), t: pack(ts), hi: highs(ms), card: a.card || {}, log: packLog(list) };
   };
   const kOf = s => Math.min(1, 9 / 1.12 ** (s.length > 9) / Math.max(1, s.length)).toFixed(3);
 
@@ -378,28 +417,27 @@
     }
     return [...out.values()];
   };
-  let picked = null;
+  // чья карточка открыта: чужая из адреса, иначе только своя
+  const shown = () => { const P = players(); return guest ? P.find(x => x.key === gkey && x.login === guest) || P.find(x => x.login === guest) : P.find(x => x.key === mineKey()); };
+  const missing = () => cloud === 'wait' || (cloud !== 'off' && !loaded) ? 'Загружаю' : 'Не найден';
   const PEN = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l1-4L14 3l3 3L7 16zM12 5l3 3"/></svg>';
   const SHR = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V2.500M6 6l4-4 4 4M4 10v7h12v-7"/></svg>';
   const drawPlayer = () => {
-    const P = players(), mineKey = me && (uid || 'me') + '/' + me, r = P.find(x => x.key === picked) || P.find(x => x.key === mineKey) || P[0], mine = r && r.key === mineKey;
-    const c = tidy(r?.card), first = r?.first || 'Твоя', last = r?.last || 'Карточка';
+    const r = shown(), mine = r && !guest, c = tidy(r?.card), first = r?.first || (guest ? 'Игрок' : 'Твоя'), last = r?.last || (guest ? missing() : 'Карточка');
     $('#pc').innerHTML = `<div class="bg"><b aria-hidden="true"${c.num.length > 1 ? ' class="wide2"' : ''}>${esc(c.num || (r ? [...last][0] : '?'))}</b></div>
       <div class="pic" id="pic"></div>
       <div class="who"><h1 class="up" style="--i:4;--k:${kOf(last)}">${esc(first)} <b>${esc(last)}</b></h1>
-        <p class="badges up" style="--i:5">${c.num ? `<span>#${esc(c.num)}</span>` : ''}<span>${r ? '@' + esc(r.login) : 'Зарегистрируйся, и она появится'}</span></p>
+        <p class="badges up" style="--i:5">${c.num ? `<span>#${esc(c.num)}</span>` : ''}<span>${r || guest ? '@' + esc(r?.login || guest) : 'Зарегистрируйся, и она появится'}</span></p>
         <dl class="dims up" style="--i:6"><div><dt>Рост</dt><dd>${esc(c.h || '—')}</dd></div><div><dt>Вес</dt><dd>${esc(c.w || '—')}</dd></div></dl>
-        ${r ? '' : '<button class="btn light up" style="--i:7" data-go="home">Создать аккаунт</button>'}</div>
+        ${r || guest ? '' : '<button class="btn light up" style="--i:7" data-go="home">Создать аккаунт</button>'}</div>
       ${mine ? `<button class="pen" id="pen" aria-label="Изменить карточку">${PEN}</button><button class="pen shr" data-share aria-label="Поделиться карточкой">${SHR}</button>` : ''}
       ${r && !r.m.n ? `<p class="tip up" style="--i:8">${mine ? 'Матчей пока нет. Запиши первый, и цифры ниже оживут.<button data-go="home" data-rec="match">Записать матч</button>' : 'Матчей пока нет, поэтому здесь нули.'}</p>` : ''}
       <div class="table" id="table">${GROUPS.map((g, gi) => `<div class="grp" style="--n:${g.length}"><div class="row hd"><span></span>${g.map(([, n]) => `<span>${n}</span>`).join('')}</div>${
         ['Average', 'Career high'].map((n, i) => `<div class="row v" style="--r0:${i}"><span style="--c:0">${n}</span>${g.map(([k], x) => `<span style="--c:${gi * 6 + x + 1}"><span data-r="${esc(r?.key)}${k}${i}">${cell(r, k, i)}</span></span>`).join('')}</div>`).join('')}</div>`).join('')}</div>`;
     roll($('#table'));
-    $('#pick').hidden = P.length < 2;
-    $('#pick').innerHTML = P.map(x => `<button data-p="${esc(x.key)}" aria-pressed="${x === r}">${esc(x.first)} ${esc(x.last)}</button>`).join('');
     if (c.ph) getPhoto(r, mine).then(src => {
       const box = $('#pic');
-      if (!src || !box || box.firstChild || view !== 'players' || $('#pick [aria-pressed=true]')?.dataset.p !== r.key) return;
+      if (!src || !box || box.firstChild || view !== 'players' || shown()?.key !== r.key) return;
       const im = new Image(); im.alt = `${r.first} ${r.last}`; im.src = src; box.append(im);
     }).catch(() => {});
   };
@@ -470,9 +508,8 @@
     const card = { ...tidy(a.card), num, h: $('#e-h').value.trim(), w: $('#e-w').value.trim() };
     if (draft !== undefined) { card.ph = draft ? Date.now() : 0; a.pd = 1; if (!store('hoop.p.' + me, { ph: card.ph, src: draft })) { er.textContent = 'В браузере не хватило места для фото'; return; } }
     a.card = card; a.cd = Date.now(); store('hoop.accts', accts);
-    $('#edit').close(); picked = null; drawPlayer(); drawLive(true); push(); toast('Карточка обновлена');
+    $('#edit').close(); drawPlayer(); drawLive(true); push(); toast('Карточка обновлена');
   };
-  $('#pick').onclick = e => { if (e.target.dataset.p) { picked = e.target.dataset.p; drawPlayer(); } };
 
   /* ---------- лидеры ---------- */
   const PCT = { fg: ['fgm', 'fga'], p3: ['m3', 'a3'], ft: ['ftm', 'fta'] };
@@ -504,7 +541,8 @@
   $('#lmode').onclick = e => { if (e.target.dataset.l) { ui.l = e.target.dataset.l; store(UI, ui); drawLeaders(); } };
   $('#per').onclick = e => { if (e.target.dataset.per) { ui.per = e.target.dataset.per; store(UI, ui); drawLeaders(); } };
   $('#sorts').onclick = e => { const s = e.target.dataset.s; if (s) { const x = $('#sorts').scrollLeft; ui[ui.l === 'match' ? 'sm' : 'st'] = s; store(UI, ui); drawLeaders(); $('#sorts').scrollLeft = x; } };
-  $('#board').onclick = e => { const b = e.target.closest('[data-p]'); if (b) { picked = b.dataset.p; go('players'); } };
+  $('#board').onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; gkey = b.dataset.p; go(gkey === mineKey() ? 'profile' : 'profile/' + gkey.slice(gkey.lastIndexOf('/') + 1)); };
+  $('#pbar').onclick = e => { const t = e.target.dataset.tab; if (t && guest) go(t + '/' + guest); };
 
   /* ---------- аккаунты ----------
      Пароль нигде не хранится, только его PBKDF2-хеш: в этом браузере и в личном разделе базы,
@@ -518,7 +556,7 @@
       <label class="field">Пароль<input id="a-pass" type="password" maxlength="100" autocomplete="${n ? 'new-password' : 'current-password'}"></label>
       <p class="err" id="a-err" role="alert"></p>
       <button class="btn dark wide" id="a-go">${n ? 'Создать аккаунт' : 'Войти'}</button>
-      ${n ? '<p class="hint">Придумай отдельный пароль, не от почты или соцсетей, и запомни его: восстановить нельзя. Имя и стату увидят в таблице лидеров.</p>' : ''}</form>`;
+      ${n ? '<p class="hint">Придумай отдельный пароль, не от почты или соцсетей, и запомни его: восстановить нельзя. Имя, стату и историю бросков увидят другие игроки, названия и заметки нет.</p>' : ''}</form>`;
   };
   const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
   const hash = async (pass, salt) => {
@@ -527,7 +565,7 @@
   };
   const enter = a => {
     accts[a.login] = { ...accts[a.login], ...a }; store('hoop.accts', accts); me = a.login; store('hoop.me', me);
-    sessions = load('hoop.s.' + me, []); dels = load('hoop.d.' + me, []); demo = false; picked = null;
+    sessions = load('hoop.s.' + me, []); dels = load('hoop.d.' + me, []); demo = false;
     // записи, сделанные до появления аккаунтов, забирает первый зарегистрированный
     const old = load(OLD, []);
     if (old.length) { sessions.push(...old.filter(o => !sessions.some(s => s.id === o.id)).map(s => ({ ...s, d: 1 }))); if (store('hoop.s.' + me, sessions)) store(OLD, []); }
@@ -563,13 +601,13 @@
     } catch (e) { say(e?.say || 'Не получилось, попробуй ещё раз'); }
     finally { if (b.isConnected) { b.disabled = false; b.textContent = n ? 'Создать аккаунт' : 'Войти'; } }
   });
-  $('#logout').onclick = () => { $('#toast').hidden = true; stopSync(); if (window.Supa) { uid = null; Supa.signOut(); } me = null; store('hoop.me', null); sessions = []; dels = []; picked = null; ui.auth = 'in'; store(UI, ui); drawCard(); go('home'); };
+  $('#logout').onclick = () => { $('#toast').hidden = true; stopSync(); if (window.Supa) { uid = null; Supa.signOut(); } me = null; store('hoop.me', null); sessions = []; dels = []; ui.auth = 'in'; store(UI, ui); drawCard(); go('home'); };
 
   /* ---------- общая база ----------
      data/users/<id>/<логин>      аккаунт, личное
      data/users/<id>/<логин>/s/*  записи, личное
      players/<id>                 итоги для таблицы лидеров, видят все */
-  let db = null, uid = null, cloud = 'wait', unsub = null, synced = false, busy = false, again = false;
+  let db = null, uid = null, cloud = 'wait', unsub = null, synced = false, busy = false, again = false, loaded = false;
   const keepAll = () => { const a = store('hoop.s.' + me, sessions), b = store('hoop.d.' + me, dels); push(); return a && b; };
   const redraw = () => ({ players: drawPlayer, leaders: drawLeaders, profile: drawProfile })[view]?.();
   const stopSync = () => { unsub?.(); unsub = null; synced = false; };
@@ -610,7 +648,7 @@
       else if (was?.card) a.card = tidy(was.card);
       const row = makeRow(a, sessions);
       if (me !== who) return;
-      const flat = r => JSON.stringify([r.first, r.last, ...['m', 't'].map(k => Object.keys(row.m).map(f => r[k]?.[f])), GROUPS.flat().map(([f]) => r.hi?.[f]), tidy(r.card)]);
+      const flat = r => JSON.stringify([r.first, r.last, ...['m', 't'].map(k => Object.keys(row.m).map(f => r[k]?.[f])), GROUPS.flat().map(([f]) => r.hi?.[f]), tidy(r.card), r.log]);
       if (!was || flat(was) !== flat(row)) cur.exists ? await ref.update({ accts: { [who]: row } }) : await ref.set({ accts: { [who]: row } });
       if (edit && a.cd === edit) { delete a.cd; delete a.pd; }
       store('hoop.accts', accts);
@@ -622,7 +660,7 @@
   const clean = (key, r) => {
     const num = o => Object.fromEntries(['n', 'min', 'pts', 'reb', 'ast', 'stl', 'blk', 'to', 'pf', 'fgm', 'fga', 'm3', 'a3', 'ftm', 'fta', 'made', 'best'].map(f => [f, Math.max(0, Number(o?.[f]) || 0)]));
     const hi = r?.hi && Object.fromEntries(GROUPS.flat().map(([f]) => [f, Math.max(0, Number(r.hi[f]) || 0)]));
-    return { key, login: String(r?.login || '').slice(0, 20), first: String(r?.first || '').slice(0, 24), last: String(r?.last || '').slice(0, 24), m: num(r?.m), t: num(r?.t), hi, card: tidy(r?.card) };
+    return { key, login: String(r?.login || '').slice(0, 20), first: String(r?.first || '').slice(0, 24), last: String(r?.last || '').slice(0, 24), m: num(r?.m), t: num(r?.t), hi, card: tidy(r?.card), log: typeof r?.log === 'string' ? r.log : null };
   };
   const connect = async () => {
     try {
@@ -638,12 +676,13 @@
       cloud = !db ? 'off' : window.Supa ? 'on' : uid && can !== false ? 'on' : 'read';
       db?.collection('players').onSnapshot(q => {
         const next = q.docs.flatMap(d => Object.entries(d.data()?.accts || {}).map(([l, r]) => clean(d.id + '/' + l, r))).filter(r => r.login);
-        const same = JSON.stringify(next) === JSON.stringify(remote); remote = next;
+        const same = loaded && JSON.stringify(next) === JSON.stringify(remote), was = JSON.stringify(shown()); remote = next; loaded = true;
         const mine = remote.find(r => r.key === uid + '/' + me);
         if (mine && !accts[me].cd) accts[me].card = mine.card;
         if (same) return;
         if (view === 'leaders') drawLeaders();
-        if (view === 'players') drawPlayer();
+        // открытую карточку перерисовываем, только если изменилась она сама
+        if ((view === 'players' || (guest && view === 'profile')) && (JSON.stringify(shown()) !== was || (guest && !shown()))) redraw();
       }, () => {});
     } catch { cloud = 'off'; }
     redraw(); startSync();
@@ -731,18 +770,38 @@
 
   /* ---------- профиль ---------- */
   const drawProfile = () => {
-    const a = accts[me], num = tidy(a?.card).num;
-    $('#profile').classList.toggle('out', !a); $('#pl-b').hidden = !!a;
-    $('#pl-n').style.setProperty('--k', kOf(a?.last || 'Профиль'));
-    $('#pl-n').innerHTML = a ? `${esc(a.first)} <b>${esc(a.last)}</b>` : 'Твой <b>Профиль</b>';
-    $('#pl-l').textContent = !a ? '' : num || [...a.last][0].toUpperCase();
-    $('#pl-s').textContent = !a ? 'Зарегистрируйся, чтобы видеть свои записи и прогресс' : ['@' + a.login, num && '#' + num, a.card?.h, a.card?.w].filter(Boolean).join('  ·  ');
+    const a = guest ? shown() : accts[me], card = tidy(a?.card), num = card.num, none0 = guest ? missing() : 'Профиль';
+    $('#profile').classList.toggle('out', !a); $('#pl-b').hidden = !!(a || guest); $('#gmsg').hidden = true; $('#profile').classList.remove('nolog');
+    $('#pl-n').style.setProperty('--k', kOf(a?.last || none0));
+    $('#pl-n').innerHTML = a ? `${esc(a.first)} <b>${esc(a.last)}</b>` : `${guest ? 'Игрок' : 'Твой'} <b>${none0}</b>`;
+    $('#pl-l').textContent = !a ? '' : num || ([...a.last][0] || '').toUpperCase();
+    $('#pl-s').textContent = !a ? guest ? '@' + guest : 'Зарегистрируйся, чтобы видеть свои записи и прогресс' : ['@' + a.login, num && '#' + num, card.h, card.w].filter(Boolean).join('  ·  ');
     $('#where').textContent = cloud === 'on' ? 'Записи сохраняются в твоём аккаунте.' : 'Записи хранятся в этом браузере.';
-    if (!a) return;
+    if (!a) { $('#pl-sh').hidden = true; return; }
+    if (guest) return drawGuest(a);
     const none = !sessions.length && !demo;
     $('#profile').classList.toggle('zero', none); $('#pl-sh').hidden = !sessions.length;
     if (none) return drawFirst();
     drawSum(); drawChart(); drawMap(); drawList();
+  };
+  // чужой профиль: итоги есть сразу, история подгружается отдельно
+  let hist = null; // {tag, key, list: записи, null: игрок их ещё не отправил, undefined: грузятся; err}
+  const drawGuest = r => {
+    const none = !r.m.n && !r.t.n, tag = r.key + JSON.stringify([r.m, r.t, r.log]);
+    $('#profile').classList.toggle('zero', none); $('#pl-sh').hidden = true;
+    if (none) { $('#first').innerHTML = `<div class="ghost" aria-hidden="true">${court(LINES)}</div><div><h2>Записей пока нет</h2><p>Прогресс появится, когда ${esc(r.first)} запишет первую тренировку или матч.</p></div>`; return; }
+    if (hist?.tag !== tag) {
+      const h = hist = { tag, key: r.key, list: hist?.key === r.key ? hist.list : undefined }, id = r.key.slice(0, r.key.lastIndexOf('/'));
+      if (r.log != null) h.list = readLog(r.log);
+      else (window.Supa ? Supa.log(id) : Promise.resolve(null)).then(l => { h.list = typeof l === 'string' ? readLog(l) : null; }, () => { h.err = h.list === undefined; })
+        .then(() => { if (hist === h && guest && view === 'profile') drawGuest(shown() || r); });
+    }
+    const ok = !!hist.list, box = $('#gmsg');
+    $('#profile').classList.toggle('nolog', !ok); box.hidden = ok;
+    drawSum();
+    if (ok) { drawChart(); drawMap(); drawList(); return; }
+    box.innerHTML = hist.err ? '<b>Не получилось загрузить</b><p>Проверь интернет.</p><button class="btn line" data-again>Попробовать ещё раз</button>'
+      : hist.list === null ? `<b>Подробностей пока нет</b><p>Графики, карта бросков и история появятся, когда ${esc(r.first)} в следующий раз откроет сайт.</p>` : '<p>Загружаю записи…</p>';
   };
   const drawFirst = () => $('#first').innerHTML = `<div class="ghost" aria-hidden="true">${court(LINES + dots([[30, 74, 1], [75, 92, 1], [121, 74, 0], [58, 62, 1], [95, 48, 0], [73, 30, 1]].map(([x, y, hit]) => ({ x, y, hit }))))}</div>
     <div><h2>Начни с первой записи</h2><p>Здесь появятся графики прогресса, карта бросков и история. Отмечай броски прямо во время игры, это одно нажатие.</p>
@@ -756,13 +815,14 @@
   const drawSum = () => {
     $$('#filter button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === ui.f));
     $$('#period button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === ui.p));
-    $('#ex').hidden = !(demo && !sessions.length);
-    const L = picks(), ms = L.filter(s => s.type === 'match'), t = sumUp(L.flatMap(s => s.ev)), M = sumUp(ms.flatMap(s => s.ev)), n = ms.length;
-    const per = k => n ? f1(M[k] / n) : '—', hi = n ? Math.max(...ms.map(s => sumUp(s.ev).pts)) : '—';
-    const best = L.length ? Math.max(...L.map(s => sumUp(s.ev).best)) : '—';
+    $('#ex').hidden = !!guest || !(demo && !sessions.length);
+    // у чужого игрока за всё время берём готовые итоги: в истории могут быть не все записи
+    const g = guest && (ui.p === 'all' || !hist?.list) && shown(), r = g || makeRow({}, picks()), M = r.m, n = ui.f === 'train' ? 0 : M.n, T0 = ui.f === 'match' ? { n: 0 } : r.t;
+    const t = Object.fromEntries(['n', 'fgm', 'fga', 'm3', 'a3', 'ftm', 'fta'].map(k => [k, (ui.f === 'train' ? 0 : M[k]) + (T0[k] || 0)]));
+    const per = k => n ? f1(M[k] / n) : '—', hi = n ? r.hi?.pts ?? '—' : '—', best = T0.n ? T0.best : '—';
     const T = ui.f === 'match' ? [['Матчей', n], ['PPG', per('pts')], ['RPG', per('reb')], ['APG', per('ast')], ['Рекорд, очки за матч', hi]]
-      : ui.f === 'train' ? [['Тренировок', L.length], ['Бросков', t.fga + t.fta], ['FG%', f1(pct(t.fgm, t.fga))], ['3P%', f1(pct(t.m3, t.a3))], ['Лучшая серия попаданий', best]]
-      : [['Тренировок', L.length - n], ['Матчей', n], ['FG%', f1(pct(t.fgm, t.fga))], ['PPG', per('pts')], ['Рекорд, очки за матч', hi]];
+      : ui.f === 'train' ? [['Тренировок', T0.n], ['Бросков', t.fga + t.fta], ['FG%', f1(pct(t.fgm, t.fga))], ['3P%', f1(pct(t.m3, t.a3))], ['Лучшая серия попаданий', best]]
+      : [['Тренировок', T0.n], ['Матчей', n], ['FG%', f1(pct(t.fgm, t.fga))], ['PPG', per('pts')], ['Рекорд, очки за матч', hi]];
     $('#sum').innerHTML = T.map(([a, b], i) => `<div${i === 4 ? ' class="hi"' : ''}><dt>${a}</dt><dd data-r="sum${a}">${b}</dd></div>`).join('');
     roll($('#sum'));
   };
@@ -812,13 +872,13 @@
     sv.onblur = () => { at = null; chartAt(null); };
     sv.onkeydown = e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return; e.preventDefault(); at = at == null ? (d > 0 ? 0 : n - 1) : Math.max(0, Math.min(n - 1, at + d)); chartAt(at); };
   };
-  addEventListener('resize', () => { if (view === 'profile' && me && chartAt && $('#chart').clientWidth !== drawnW) drawChart(true); });
+  addEventListener('resize', () => { if (view === 'profile' && chartAt && $('#chart').clientWidth !== drawnW) drawChart(true); });
 
   /* ---------- карта бросков ---------- */
   const drawMap = () => {
     $$('#mapmode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.map === ui.map));
     const L = picks(), S = spots(L), el = $('#map'); $('#mapmode').hidden = !S.length;
-    if (!S.length) { el.innerHTML = `<div class="ghost sm" aria-hidden="true">${court(LINES)}</div>` + nothing('Карта пока пустая', 'Во время записи переключись с «Кнопки» на «Карта» и нажимай туда, откуда бросал.'); return; }
+    if (!S.length) { el.innerHTML = `<div class="ghost sm" aria-hidden="true">${court(LINES)}</div>` + nothing('Карта пока пустая', guest ? 'Здесь нет бросков, записанных с места на площадке.' : 'Во время записи переключись с «Кнопки» на «Карта» и нажимай туда, откуда бросал.'); return; }
     const z = tally(S), pts = ui.map === 'dot', rest = L.reduce((a, s) => a + sumUp(s.ev).fga, 0) - S.length;
     el.innerHTML = `<div class="cw">${court(pts ? LINES + dots(S.slice(0, 500)) : areasSvg(z) + LINES + areaLabels(z), pts ? 'pts' : 'zn', 'Карта бросков, цифры по зонам в списке ниже')}</div>
       <p class="key">${pts ? '<span><i class="ro g-good"></i>Попал</span><span><i class="xx">×</i>Мимо</span>' : GRADE.map(([g, n]) => `<span><i class="g-${g}"></i>${n}</span>`).join('') + (Object.values(z).some(x => x[1] < FEW) ? `<span><i class="g-few"></i>Меньше ${FEW} бросков</span>` : '')}<span>${S.length} ${plural(S.length, 'бросок', 'броска', 'бросков')}</span></p>
@@ -837,11 +897,12 @@
       const zones = ZONES[s.type].filter(([k]) => t.z[k]).map(([k, n]) => `<div class="zone"><span>${n}</span><u><i style="width:${pct(...t.z[k])}%"></i></u><b>${t.z[k].join('/')}, ${p0(pct(...t.z[k]))}</b></div>`).join('');
       const chips = [...(m ? STATS.map(k => `${k.toUpperCase()} ${t[k]}`) : []), `Лучшая серия ${t.best}`, `${s.min} мин`];
       return `<details class="rec" data-id="${esc(s.id)}"${open.has(s.id) ? ' open' : ''}><summary><span class="d">${d.getDate()}<small>${d.toLocaleDateString('ru-RU', { month: 'short' })}</small></span>
-        <span class="n">${esc(s.title || MODE[s.type])}<small>${s.title ? MODE[s.type] + ', ' : ''}${d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</small></span>
+        <span class="n">${esc(s.title || MODE[s.type])}<small>${guest ? d.toLocaleDateString('ru-RU', { weekday: 'long' }) : (s.title ? MODE[s.type] + ', ' : '') + d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</small></span>
         <span class="v">${m ? `${t.pts} PTS` : `${t.fgm + t.ftm}/${t.fga + t.fta}`}<small>FG ${p0(pct(t.fgm, t.fga))}</small></span>
         <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7l5 5 5-5"/></svg></summary>
-        <div class="in">${zones}${S.length ? `<div class="cw one">${court(LINES + dots(S), 'pts', 'Броски этой записи')}</div>` : ''}<div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div>${s.note ? `<q>${esc(s.note)}</q>` : ''}${s.id.startsWith('demo') ? '' : '<div class="acts"><button class="btn line" data-sh>Поделиться</button><button class="btn line" data-del>Удалить</button></div>'}</div></details>`;
-    }).join('') + (L.length > limit ? `<button class="btn line wide" data-more style="margin-top:12px">Показать ещё ${Math.min(12, L.length - limit)}</button>` : '');
+        <div class="in">${zones}${S.length ? `<div class="cw one">${court(LINES + dots(S), 'pts', 'Броски этой записи')}</div>` : ''}<div class="chips">${chips.map(c => `<span>${c}</span>`).join('')}</div>${s.note ? `<q>${esc(s.note)}</q>` : ''}${guest || s.id.startsWith('demo') ? '' : '<div class="acts"><button class="btn line" data-sh>Поделиться</button><button class="btn line" data-del>Удалить</button></div>'}</div></details>`;
+    }).join('') + (L.length > limit ? `<button class="btn line wide" data-more style="margin-top:12px">Показать ещё ${Math.min(12, L.length - limit)}</button>` : '')
+      + (guest && shown() && all().length < shown().m.n + shown().t.n ? `<p class="hint" style="margin-top:12px">Здесь последние ${all().length} из ${shown().m.n + shown().t.n} записей.</p>` : '');
   };
   const refilter = () => { limit = 12; store(UI, ui); drawSum(); drawChart(); drawMap(); drawList(); };
   $('#metric').onclick = e => { const m = e.target.dataset.m; if (m) { ui.m = m; store(UI, ui); drawChart(); } };
@@ -853,6 +914,8 @@
     if ('demo' in d) { demo = !demo; ui.f = ui.p = 'all'; drawProfile(); }
     if ('reset' in d) { ui.f = ui.p = 'all'; refilter(); }
     if ('more' in d) { limit += 12; drawList(); }
+    if ('again' in d) { hist = null; drawProfile(); }
+    if (guest) return;
     const id = b.closest('.rec')?.dataset.id, s = id && sessions.find(x => x.id === id); if (!s) return;
     if ('sh' in d) openShare(s);
     if ('del' in d) {
